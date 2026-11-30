@@ -1,20 +1,36 @@
-// Home: one place to see every game, continue unfinished rounds and check progress.
-import { useEffect, useRef, useState } from "react";
+// Home dashboard: hero (greeting, level, daily streak, Play now / Continue), progress overview, game modes,
+// unfinished rounds, today's challenges and the latest personal bests. Every number comes from the server or
+// the demo engines; tiles whose source is unavailable are hidden instead of showing invented values.
+import { useRef, useState, type RefObject } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { api, isDemo } from "./api";
-import { ErrorBox, Loading, useLoad } from "./components";
-import { avatars, Dashboard, level, modes } from "./domain";
-import { accuracy, modeIcons, modeNames } from "./quiz-meta";
+import { useLoad } from "./components";
+import type { Achievement, CapitalSetup, DailyStatus, Dashboard, EliminationPuzzle, FlagsSetup, ReviewSummary } from "./domain";
+import type { Discovered } from "./discovered";
+import { DISCOVERED_DEFINITION } from "./discovered";
 import type { RecallSetup } from "./recall-domain";
-import type { CapitalSetup, FlagsSetup } from "./domain";
-import { BestsList, GameStat, GameStats, PersonalBest, describeSetup, regionLabel } from "./game-setup";
-import { Meter } from "./setup-ui";
-import type { Achievement, DailyStatus, ReviewSummary } from "./domain";
+import { BestsList, describeSetup, regionLabel, type GameStats, type PersonalBest } from "./game-setup";
+import { modeNames } from "./quiz-meta";
 import { AchievementsCard, DailyCard, ReviewCard } from "./Today";
 import LeaderboardDialog from "./Leaderboard";
+import { ModeCards, ModeCardsSkeleton, validDiscovered, validStats } from "./Games";
 import { Icon, IconTile, games } from "./icons";
+import { playNowPath } from "./ui/nav";
+import {
+  ErrorState,
+  LevelBadge,
+  ProgressBar,
+  Skeleton,
+  StatGrid,
+  StreakBadge,
+  XpBar,
+  gameLabels,
+  type GameKey,
+  type StatTileProps,
+} from "./ui";
+import "./styles/home.css";
 
-type HubData = {
+export type HubData = {
   quiz: Dashboard;
   flags: FlagsSetup | null;
   capitals: CapitalSetup | null;
@@ -24,13 +40,26 @@ type HubData = {
   daily: DailyStatus | null;
   review: ReviewSummary | null;
   achievements: Achievement[] | null;
+  elimination: EliminationPuzzle[] | null;
+  discovered: Discovered | null;
 };
 
-type Continue = { id: string; game: string; title: string; detail: string; to: string; done: number; total: number };
+export type ContinueItem = {
+  id: string;
+  game: GameKey;
+  title: string;
+  detail: string;
+  to: string;
+  done: number;
+  /** 0 when the round has no fixed length (quiz). */
+  total: number;
+  /** When the round started; null for Elimination (always live, see continueItems). */
+  startedAt: string | null;
+};
 
 async function loadHub(): Promise<HubData> {
   const optional = <T,>(promise: Promise<T>) => promise.catch(() => null);
-  const [quiz, flags, capitals, recall, bests, stats, daily, review, achievements] = await Promise.all([
+  const [quiz, flags, capitals, recall, bests, stats, daily, review, achievements, elimination, discovered] = await Promise.all([
     api.dashboard(),
     optional(api.flagsSetup()),
     optional(api.capitalsSetup()),
@@ -40,6 +69,8 @@ async function loadHub(): Promise<HubData> {
     optional(api.dailyStatus()),
     optional(api.reviewSummary()),
     optional(api.achievements()),
+    optional(api.elimCatalog()),
+    optional(api.discovered()),
   ]);
   const withSessions = <T extends { activeSessions?: unknown }>(value: T | null) =>
     value && Array.isArray(value.activeSessions) ? value : null;
@@ -49,50 +80,186 @@ async function loadHub(): Promise<HubData> {
     capitals: withSessions(capitals),
     recall: recall && Array.isArray(recall.catalog) && recall.recalled ? withSessions(recall) : null,
     bests: Array.isArray(bests) ? bests : null,
-    stats: stats && typeof stats === "object" && "flags" in stats ? stats : null,
+    stats: validStats(stats),
     daily: daily && typeof daily === "object" && "streak" in daily && Array.isArray(daily.top) ? daily : null,
     review: review && typeof review === "object" && "open" in review && review.byKind ? review : null,
     achievements: Array.isArray(achievements) ? achievements : null,
+    elimination: Array.isArray(elimination) ? elimination : null,
+    discovered: validDiscovered(discovered),
   };
 }
 
-function continueItems(data: HubData): Continue[] {
-  const items: Continue[] = [];
+const difficultyName = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
+/**
+ * Every unfinished round, most recent first. Active Elimination rounds come first: the server only reports a
+ * round whose deadline has not passed, so it started minutes ago and its clock is running.
+ */
+export function continueItems(data: Pick<HubData, "quiz" | "flags" | "capitals" | "recall" | "elimination">): ContinueItem[] {
+  const items: ContinueItem[] = [];
   for (const s of data.quiz.sessions.filter((item) => item.status === "awaiting_answer" || item.status === "showing_feedback"))
-    items.push({ id: s.id, game: "Quiz", title: modeNames[s.mode], detail: `${s.difficulty} · ${s.score} pts`, to: `/play/${s.id}`, done: s.correct + s.incorrect, total: 0 });
+    items.push({
+      id: s.id, game: "quiz", title: modeNames[s.mode], detail: `${difficultyName(s.difficulty)} · ${s.score} pts`,
+      to: `/play/${s.id}`, done: s.correct + s.incorrect, total: 0, startedAt: s.createdAt,
+    });
   for (const s of data.flags?.activeSessions ?? [])
     items.push({
-      id: s.id, game: "Flags", title: s.direction === "country_to_flag" ? "Country → Flag" : "Flag → Country",
-      detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolTier, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null })
-        + (s.paused ? " · paused" : ""), to: `/flags/session/${s.id}`, done: s.answered, total: s.total,
+      id: s.id, game: "flags", title: s.direction === "country_to_flag" ? "Country → Flag" : "Flag → Country",
+      detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolTier, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null, survival: s.survival })
+        + (s.paused ? " · paused" : ""),
+      to: `/flags/session/${s.id}`, done: s.answered, total: s.total, startedAt: s.createdAt,
     });
   for (const s of data.capitals?.activeSessions ?? [])
     items.push({
-      id: s.id, game: "Capitals", title: s.direction === "country_to_capital" ? "Country → Capital" : "Capital → Country",
-      detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolMode, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null }),
-      to: `/capitals/session/${s.id}`, done: s.answered, total: s.total,
+      id: s.id, game: "capitals", title: s.direction === "country_to_capital" ? "Country → Capital" : "Capital → Country",
+      detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolMode, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null, survival: s.survival }),
+      to: `/capitals/session/${s.id}`, done: s.answered, total: s.total, startedAt: s.createdAt,
     });
   for (const s of data.recall?.activeSessions ?? [])
     items.push({
-      id: s.id, game: "Recall", title: s.kind === "countries" ? "Name the countries" : "Name the capitals",
-      detail: `${s.scope === "un" ? "UN member states" : "All countries & territories"} · ${regionLabel(s.region)}`, to: `/recall/play/${s.id}`, done: s.found, total: s.total,
+      id: s.id, game: "recall", title: s.kind === "countries" ? "Name the countries" : "Name the capitals",
+      detail: `${s.scope === "un" ? "UN member states" : "All countries & territories"} · ${regionLabel(s.region)}`,
+      to: `/recall/play/${s.id}`, done: s.found, total: s.total, startedAt: s.createdAt,
     });
-  return items;
+  for (const p of data.elimination ?? [])
+    if (p.activeId)
+      items.push({
+        id: p.activeId, game: "elimination", title: `${difficultyName(p.difficulty)} puzzle #${p.number}`,
+        detail: "Timed – the clock keeps running", to: `/elimination/play/${p.activeId}`, done: 0, total: 0, startedAt: null,
+      });
+  const time = (item: ContinueItem) => (item.startedAt === null ? Number.POSITIVE_INFINITY : Date.parse(item.startedAt) || 0);
+  return items.sort((a, b) => time(b) - time(a));
 }
 
-function GameCard({ to, game, title, text, stat, children, wide, full }: {
-  to: string; game: keyof typeof games; title: string; text: string; stat?: React.ReactNode; children?: React.ReactNode; wide?: boolean; full?: boolean;
+/** Progress overview tiles. A tile is left out when its source is unavailable (demo, offline or failing). */
+export function overviewTiles(data: Pick<HubData, "quiz" | "stats" | "daily" | "discovered" | "elimination">): StatTileProps[] {
+  const { totals } = data.quiz;
+  const per = data.stats ? [data.stats.flags, data.stats.capitals, data.stats.recall] : [];
+  const elimPlays = data.elimination?.reduce((sum, puzzle) => sum + puzzle.plays, 0) ?? 0;
+  const played = totals.games + per.reduce((sum, stat) => sum + stat.rounds, 0) + elimPlays;
+  const correct = totals.correct + per.reduce((sum, stat) => sum + stat.correct, 0);
+  const answered = totals.correct + totals.incorrect + per.reduce((sum, stat) => sum + stat.answered, 0);
+  const sources = ["Quiz", ...(data.stats ? ["Flags", "Capitals", "Recall"] : []), ...(data.elimination ? ["Elimination"] : [])];
+  const tiles: StatTileProps[] = [
+    { label: "Games played", value: played.toLocaleString("en-US"), icon: "gamepad", tone: "quiz", hint: sources.join(" · ") },
+    { label: "Correct answers", value: correct.toLocaleString("en-US"), icon: "checkCircle", tone: "review" },
+    { label: "Accuracy", value: answered > 0 ? `${Math.round((correct / answered) * 100)}%` : null, icon: "target", tone: "recall" },
+  ];
+  if (data.daily)
+    tiles.push({ label: "Daily streak", value: `${data.daily.streak.current} ${data.daily.streak.current === 1 ? "day" : "days"}`, icon: "flame", tone: "daily", hint: `Best ${data.daily.streak.best}` });
+  tiles.push({ label: "Total XP", value: data.quiz.profile.xp.toLocaleString("en-US"), icon: "zap", tone: "awards" });
+  if (data.discovered)
+    tiles.push({ label: "Countries discovered", value: data.discovered.total.toLocaleString("en-US"), icon: "explorer", tone: "explorer", hint: "Answered correctly at least once" });
+  return tiles;
+}
+
+function greeting(data: HubData) {
+  const name = data.quiz.profile.username;
+  const anyPlay = data.quiz.totals.games > 0 || (data.stats && (data.stats.flags.rounds || data.stats.capitals.rounds || data.stats.recall.rounds));
+  return anyPlay ? `Welcome back, ${name}.` : `Welcome, ${name}.`;
+}
+
+function Hero({ data, current, onLeaderboard, leaderboardRef, error, retry }: {
+  data: HubData | undefined; current: ContinueItem | undefined; onLeaderboard: () => void; leaderboardRef: RefObject<HTMLButtonElement>;
+  error?: string; retry?: () => void;
 }) {
+  // The h1 stays the same element while loading, so the focus the layout puts on it survives the data arriving.
+  const xp = data?.quiz.profile.xp ?? 0;
+  const playNow = playNowPath();
   return (
-    <article className={`hub-card ${wide ? "is-wide" : ""} ${full ? "is-full" : ""}`}>
-      <Link to={to} className="hub-card-link">
-        <IconTile name={games[game].icon} tone={games[game].tone} size="lg" />
-        <span className="hub-card-title">{title}</span>
-        <span className="hub-card-text">{text}</span>
-      </Link>
-      {stat && <div className="hub-card-stat">{stat}</div>}
-      {children}
-    </article>
+    <section className={`home-hero${data ? " map-grid" : ""}`} aria-labelledby="home-title">
+      <div className="home-hero-main">
+        <p className="eyebrow">Atlas Arena</p>
+        <h1 id="home-title" tabIndex={-1} className="home-hero-title">
+          {data ? greeting(data) : "Home"}
+        </h1>
+        {!data ? (
+          error ? (
+            <ErrorState title="Your dashboard could not be loaded" message={error} retry={retry} />
+          ) : (
+            <Skeleton lines={3} label="Loading your progress…" />
+          )
+        ) : (
+          <>
+            <p className="home-hero-intro">
+              Learn the world through play: quiz questions, flags, capitals, recall and clue puzzles – then explore every
+              country in the atlas. Your progress is saved after every round.
+            </p>
+            <div className="home-hero-actions">
+              {current ? (
+                <>
+                  <Link className={`primary btn-xl btn-tone tone-${games[current.game].tone}`} to={current.to}>
+                    <Icon name="play" size={20} /> Continue {gameLabels[current.game]}
+                  </Link>
+                  <Link className="secondary btn-xl" to={playNow}>
+                    Play now
+                  </Link>
+                </>
+              ) : (
+                <Link className="primary btn-xl" to={playNow}>
+                  <Icon name="play" size={20} /> Play now
+                </Link>
+              )}
+            </div>
+            {current && (
+              <p className="home-hero-resume">
+                <span className="sr-only">Unfinished round: </span>
+                {current.title} · {current.detail}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {data && (
+        <aside className="home-hero-side" aria-label="Your level">
+          <div className="home-hero-level">
+            <LevelBadge xp={xp} size="lg" />
+            <div className="home-hero-level-text">
+              <strong className="num">{xp.toLocaleString("en-US")} XP</strong>
+              <span className="muted">Total experience</span>
+            </div>
+            {data.daily && data.daily.streak.current > 0 && (
+              <StreakBadge streak={data.daily.streak.current} min={1} text={(n) => `${n}-day streak`} best={data.daily.streak.best} />
+            )}
+          </div>
+          <XpBar xp={xp} />
+          <button ref={leaderboardRef} type="button" className="secondary home-hero-board" onClick={onLeaderboard}>
+            <Icon name="podium" size={16} /> Leaderboard
+          </button>
+        </aside>
+      )}
+    </section>
+  );
+}
+
+function ContinueList({ items }: { items: ContinueItem[] }) {
+  return (
+    <section className="home-section" aria-labelledby="home-continue">
+      <div className="home-section-head">
+        <h2 id="home-continue" className="home-section-title">Continue playing</h2>
+      </div>
+      <ul className="home-continue">
+        {items.slice(0, 6).map((item) => (
+          <li key={`${item.game}-${item.id}`}>
+            <Link to={item.to} className={`home-continue-link tone-${games[item.game].tone}`}>
+              <IconTile name={games[item.game].icon} tone={games[item.game].tone} />
+              <span className="home-continue-body">
+                <span className="home-continue-game">{gameLabels[item.game]}</span>
+                <strong>{item.title}</strong>
+                <span className="muted">{item.detail}</span>
+                {item.total > 0 ? (
+                  <ProgressBar value={item.done} max={item.total} label={`${item.title} progress`} valueText={`${item.done} of ${item.total}`} hideLabel showValue={false} size="sm" variant="tone" />
+                ) : item.game === "quiz" ? (
+                  <span className="home-continue-count num">{item.done} answered</span>
+                ) : null}
+              </span>
+              {item.total > 0 && <span className="home-continue-count num" aria-hidden="true">{item.done}/{item.total}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {items.length > 6 && <p className="muted text-sm">+{items.length - 6} more – open a game to see all of its rounds.</p>}
+    </section>
   );
 }
 
@@ -108,133 +275,73 @@ export default function Hub() {
     return <Navigate to={`/quiz${location.search}${location.hash}`} replace />;
 
   if (!data)
-    return error ? (
-      <div className="mode-shell">
-        <ErrorBox message={error} retry={reload} />
+    return (
+      <div className="home-page">
+        <Hero data={undefined} current={undefined} onLeaderboard={() => {}} leaderboardRef={leaderboardButtonRef} error={error} retry={reload} />
+        {!error && <ModeCardsSkeleton count={3} />}
       </div>
-    ) : (
-      <Loading />
     );
 
   const items = continueItems(data);
-  const gameStat = (game: "flags" | "capitals", stat: GameStat | undefined) => stat && stat.rounds > 0 ? <>
-    <span><strong>{stat.rounds}</strong> {stat.rounds === 1 ? "round" : "rounds"}</span>
-    <span><strong>{stat.answered ? Math.round((stat.correct / stat.answered) * 100) : 0}%</strong> correct</span>
-    <span><strong>{stat.places}</strong> {game === "flags" ? "flags known" : "capitals known"}</span>
-  </> : <span>No finished rounds yet</span>;
-  const recallCatalog = data.recall?.catalog.filter((item) => item.un) ?? [];
-  const recalledCountries = new Set(data.recall?.recalled.countries ?? []);
-  const recalledCapitals = new Set(data.recall?.recalled.capitals ?? []);
-  const unCountries = recallCatalog.filter((item) => recalledCountries.has(item.code)).length;
-  const unCapitals = recallCatalog.filter((item) => recalledCapitals.has(item.code)).length;
-  const xp = data.quiz.profile.xp;
-  const lvl = level(xp);
-  const xpInLevel = xp % 500;
+  const latestBests = data.bests ? [...data.bests].sort((a, b) => b.completedAt.localeCompare(a.completedAt)).slice(0, 4) : [];
 
   return (
-    <div className="hub-shell">
-      <header className="hub-hero">
-        <div>
-          <p className="eyebrow">Atlas Arena</p>
-          <h1 tabIndex={-1} className="heading mt-2">
-            Welcome back, {data.quiz.profile.username}.
-          </h1>
-          <p className="muted mt-2">Pick up where you left off, or start something new.</p>
-        </div>
-        <div className="hub-level" aria-label={`Level ${lvl}, ${xp} XP, ${500 - xpInLevel} XP to the next level`}>
-          <span className="hub-level-badge" aria-hidden="true">{lvl}</span>
-          <div>
-            <strong>Level {lvl}</strong>
-            <Meter done={xpInLevel} total={500} label={`${xpInLevel} of 500 XP`} />
-            <small>{500 - xpInLevel} XP to level {lvl + 1}</small>
-          </div>
-          <button ref={leaderboardButtonRef} type="button" className="secondary hub-rank" onClick={() => setLeaderboardOpen(true)}>
-            Leaderboard
-          </button>
-        </div>
-      </header>
+    <div className="home-page">
+      <Hero data={data} current={items[0]} onLeaderboard={() => setLeaderboardOpen(true)} leaderboardRef={leaderboardButtonRef} />
 
-      {items.length > 0 && (
-        <section aria-labelledby="hub-continue">
-          <h2 id="hub-continue" className="hub-section-title">Continue</h2>
-          <ul className="hub-continue">
-            {items.slice(0, 6).map((item) => (
-              <li key={item.id}>
-                <Link to={item.to}>
-                  <span className="hub-continue-game">{item.game}</span>
-                  <strong>{item.title}</strong>
-                  <span className="muted text-sm">{item.detail}</span>
-                  {item.total > 0 ? (
-                    <>
-                      <Meter done={item.done} total={item.total} label={`${item.done} of ${item.total}`} />
-                      <span className="hub-continue-count">{item.done}/{item.total}</span>
-                    </>
-                  ) : (
-                    <span className="hub-continue-count">{item.done} answered</span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {items.length > 6 && <p className="muted text-sm mt-2">+{items.length - 6} more – open a game to see all of its rounds.</p>}
-        </section>
-      )}
+      <section className="home-section" aria-labelledby="home-progress">
+        <div className="home-section-head">
+          <h2 id="home-progress" className="home-section-title">Your progress</h2>
+          <Link className="text-link" to="/statistics">All statistics →</Link>
+        </div>
+        <StatGrid tiles={overviewTiles(data)} label="Progress overview" className="home-overview" />
+        {data.discovered && <p className="home-footnote">Countries discovered: {DISCOVERED_DEFINITION}</p>}
+      </section>
 
-      <section aria-labelledby="hub-today">
-        <h2 id="hub-today" className="hub-section-title">Today</h2>
-        <div className="today-grid">
+      {items.length > 0 && <ContinueList items={items} />}
+
+      <section className="home-section" aria-labelledby="home-today">
+        <div className="home-section-head">
+          <h2 id="home-today" className="home-section-title">Today</h2>
+          <Link className="text-link" to="/challenges">All challenges →</Link>
+        </div>
+        <div className="home-today">
           <DailyCard status={data.daily} />
           <ReviewCard summary={data.review} />
           <AchievementsCard achievements={data.achievements} />
         </div>
       </section>
 
-      <section aria-labelledby="hub-games">
-        <h2 id="hub-games" className="hub-section-title">Games</h2>
-        <div className="hub-grid">
-          <GameCard wide to="/quiz" game="quiz" title="Quiz" text="Multiple-choice geography questions in four modes and four difficulty tiers."
-            stat={<>
-              <span><strong>{data.quiz.totals.games}</strong> games</span>
-              <span><strong>{accuracy(data.quiz.totals.correct, data.quiz.totals.incorrect)}</strong> accuracy</span>
-              <span><strong>{data.quiz.best.classic ?? "—"}</strong> classic best</span>
-            </>}>
-            <div className="hub-modes">
-              {modes.map((mode) => (
-                <Link key={mode} to={`/quiz?mode=${mode}`} className="chip">
-                  <Icon name={modeIcons[mode]} size={15} /> {modeNames[mode].replace(" Quiz", "").replace(" Challenge", "")}
-                </Link>
-              ))}
-            </div>
-          </GameCard>
-          <GameCard to="/flags" game="flags" title="Flags" text="Match flags and countries, region by region. Hints when you're stuck."
-            stat={gameStat("flags", data.stats?.flags)} />
-          <GameCard to="/capitals" game="capitals" title="Capitals" text="Name the capital – or the country behind it – from memory, in English, German or French."
-            stat={gameStat("capitals", data.stats?.capitals)} />
-          <GameCard to="/recall" game="recall" title="Recall" text="Type every country or capital of a region from memory. English, German or French."
-            stat={recallCatalog.length ? <>
-              <span><strong>{unCountries}/{recallCatalog.length}</strong> countries named</span>
-              <span><strong>{unCapitals}/{recallCatalog.length}</strong> capitals named</span>
-            </> : undefined} />
-          <GameCard to="/elimination" game="elimination" title="Elimination" text="Four chains of clues. Name places that fit every clue until only one is left – easy, medium and hard puzzles."
-            stat={<span>24 puzzles · 3 difficulties</span>} />
-          <GameCard full to="/explorer" game="explorer" title="Explorer" text="Browse every country: flags, capitals, languages, neighbours and more."
-            stat={<span>Practice any country with one click</span>} />
+      <section className="home-section" aria-labelledby="home-games">
+        <div className="home-section-head">
+          <h2 id="home-games" className="home-section-title">Games</h2>
+          <Link className="text-link" to="/games">All modes →</Link>
         </div>
+        <ModeCards data={data} />
       </section>
 
-      {data.bests && data.bests.length > 0 && (
-        <section aria-labelledby="hub-bests">
-          <div className="hub-section-row">
-            <h2 id="hub-bests" className="hub-section-title">Latest personal bests</h2>
-            <Link className="text-link" to="/profile#statistics">All statistics →</Link>
+      {latestBests.length > 0 && (
+        <section className="home-section" aria-labelledby="home-bests">
+          <div className="home-section-head">
+            <h2 id="home-bests" className="home-section-title">Latest personal bests</h2>
+            <Link className="text-link" to="/statistics">All statistics →</Link>
           </div>
-          <div className="card">
-            <BestsList bests={data.bests.slice(0, 4)} showGame />
+          <div className="home-panel">
+            <BestsList bests={latestBests} showGame />
           </div>
         </section>
       )}
 
-      {leaderboardOpen && <LeaderboardDialog onClose={() => { setLeaderboardOpen(false); leaderboardButtonRef.current?.focus(); }} />}
+      {isDemo && <p className="home-footnote">Demo mode: progress is kept in this browser only. Daily challenge, Review and Achievements need an online account.</p>}
+
+      {leaderboardOpen && (
+        <LeaderboardDialog
+          onClose={() => {
+            setLeaderboardOpen(false);
+            leaderboardButtonRef.current?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

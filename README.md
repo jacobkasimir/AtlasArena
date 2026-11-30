@@ -117,6 +117,15 @@ The country catalog powers Explorer, Flags, Capitals and Recall. Quiz questions 
 Admin access is granted with `"atlas_admin": true` in the user's `auth.users.raw_app_meta_data`; profile fields
 never grant admin rights.
 
+### Map data
+
+The Explorer world map is drawn from [Natural Earth](https://www.naturalearthdata.com/) admin-0 country shapes
+at 1:50m (public domain), taken from the [`world-atlas`](https://github.com/topojson/world-atlas) package
+(ISC licence, a devDependency only). `scripts/build-world-map.mjs` projects them (Equal Earth), simplifies them and
+writes `src/explorer/world-map.json`, which is committed; `content/geo/iso-numeric.json` maps the ISO numeric ids to
+alpha-2 / alpha-3 codes. The map loads as its own lazy chunk – no runtime dependency, no external host. Borders are
+simplified and do not imply any political position. Run `node scripts/build-world-map.mjs` only to change the data.
+
 ## Scoring
 
 **Quiz:** Easy 100 · Medium 125 · Hard 150 · Expert 200 points per correct answer, plus a streak bonus of

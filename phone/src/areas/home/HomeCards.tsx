@@ -16,7 +16,6 @@ import {
   ProgressBar,
   StatusMessage,
   StreakMeter,
-  XP_PER_LEVEL,
   feel,
 } from "@phone/ui";
 import { paths } from "@phone/shell/paths";
@@ -86,7 +85,7 @@ function PartProblem({ part, retry }: { part: Exclude<Part<unknown>, { state: "o
  */
 export function Hero({ dashboard, streak }: { dashboard: Dashboard; streak: { current: number; best: number } | null }) {
   const { username, avatar, xp } = dashboard.profile;
-  const { level: lvl, inLevel, toNext } = levelProgress(xp);
+  const { level: lvl, inLevel, toNext, levelXp } = levelProgress(xp);
   return (
     <section className="ph-home-hero" aria-labelledby="ph-home-greeting">
       <div className="ph-home-hero-row">
@@ -113,13 +112,13 @@ export function Hero({ dashboard, streak }: { dashboard: Dashboard; streak: { cu
         <div
           className="ph-xp-track"
           role="progressbar"
-          aria-label={`Level ${lvl}: ${inLevel} of ${XP_PER_LEVEL} XP`}
+          aria-label={`Level ${lvl}: ${inLevel} of ${levelXp} XP`}
           aria-valuemin={0}
-          aria-valuemax={XP_PER_LEVEL}
+          aria-valuemax={levelXp}
           aria-valuenow={inLevel}
-          aria-valuetext={`${inLevel} of ${XP_PER_LEVEL} XP`}
+          aria-valuetext={`${inLevel} of ${levelXp} XP`}
         >
-          <div className="ph-xp-fill ph-home-xp-fill" style={{ width: `${(inLevel / XP_PER_LEVEL) * 100}%` }} />
+          <div className="ph-xp-fill ph-home-xp-fill" style={{ width: `${levelXp ? (inLevel / levelXp) * 100 : 100}%` }} />
         </div>
         <div className="ph-xp-line">
           <span>

@@ -284,3 +284,66 @@ it("flags a hinted round in the results", async () => {
   expect(await screen.findByText(/This round used 2 hints, so it doesn't count as a personal best\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /hint/i })).not.toBeInTheDocument();
 });
+
+it("plays inside the game shell with time, guesses and hints left, shakes on a miss and rewards a moved chain", async () => {
+  api.elimView.mockResolvedValue(view());
+  api.elimGuess
+    .mockResolvedValueOnce({ result: "unknown", view: view({ guesses: 2 }) })
+    .mockResolvedValueOnce({ result: "advanced", place: { code: "IR", name: "Iran" }, advanced: ["green"], view: view({ solved: 2, guesses: 3,
+      groups: [{ ...view().groups[0], solved: 2, steps: [view().groups[0].steps[0], { label: "In Asia", remaining: 21, answer: { code: "IR", name: "Iran" } }] }, view().groups[1]] }) });
+  at("/elimination/play/s1");
+  expect(await screen.findByRole("heading", { level: 1, name: "Puzzle #1" })).toBeInTheDocument();
+  expect(screen.getByRole("timer")).toBeInTheDocument();
+  expect(screen.getByText("hints left", { exact: false })).toHaveTextContent("3 hints left");
+  expect(screen.getByRole("progressbar", { name: "Answers found" })).toHaveAttribute("aria-valuenow", "1");
+  const input = screen.getByPlaceholderText("Type a country and press Enter");
+  fireEvent.change(input, { target: { value: "Narnia" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(await screen.findByText("“Narnia” isn't a place in this puzzle.")).toBeInTheDocument();
+  expect(input.closest("form")).toHaveClass("is-shaking");
+  fireEvent.change(input, { target: { value: "Iran" } });
+  expect(input.closest("form")).not.toHaveClass("is-shaking");
+  fireEvent.submit(input.closest("form")!);
+  expect(await screen.findByText("Iran fits Green.")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Green group" })).toHaveClass("is-rewarded");
+  expect(screen.getByRole("region", { name: "Orange group" })).not.toHaveClass("is-rewarded");
+});
+
+it("announces a solved chain", async () => {
+  const last = view({ groups: [{ colour: "green", size: 2, solved: 1, answer: null, steps: [
+    { label: "In Asia", remaining: 46, answer: { code: "IR", name: "Iran" } }, { label: "Name starts with I", remaining: 2, answer: null },
+  ] }] });
+  api.elimView.mockResolvedValue(last);
+  api.elimGuess.mockResolvedValue({ result: "advanced", place: { code: "IQ", name: "Iraq" }, advanced: ["green"],
+    view: { ...last, solved: 2, groups: [{ ...last.groups[0], solved: 2 }] } });
+  at("/elimination/play/s1");
+  const input = await screen.findByPlaceholderText("Type a country and press Enter");
+  fireEvent.change(input, { target: { value: "Iraq" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(await screen.findByText("Iraq fits Green. Green chain solved!")).toBeInTheDocument();
+  expect(screen.getByText("Chain solved")).toBeInTheDocument();
+});
+
+it("asks before leaving a running puzzle", async () => {
+  api.elimView.mockResolvedValue(view());
+  at("/elimination/play/s1");
+  fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+  const dialog = screen.getByRole("dialog", { name: "Leave this puzzle?" });
+  expect(dialog).toHaveTextContent("the clock keeps running");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep playing" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("shows the results screen: solved of total, time, best from the catalog, XP and hinted rounds as not ranked", async () => {
+  api.elimView.mockResolvedValue(view({ state: "completed", endReason: "gave_up", solved: 12, elapsedMs: 125_000, hinted: true, hintsUsed: 1,
+    xpGained: 0 }));
+  api.elimCatalog.mockResolvedValue([puzzle("easy-1", { best: { solved: 14, elapsedMs: 280_000 } }), puzzle("easy-2")]);
+  at("/elimination/play/s1");
+  expect(await screen.findByRole("heading", { level: 1, name: "Elimination results · Easy #1" })).toBeInTheDocument();
+  expect(screen.getByText(/Hinted · not ranked/)).toBeInTheDocument();
+  expect(screen.getByText("2:05")).toBeInTheDocument();
+  expect(await screen.findByText("14/16")).toBeInTheDocument();
+  expect(screen.getByTestId("xp-earned")).toHaveTextContent("Hinted rounds earn no XP.");
+  expect(screen.getByRole("heading", { name: "The clue chains" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "All puzzles" })).toHaveAttribute("href", "/elimination");
+});

@@ -1,0 +1,222 @@
+/*
+ * Shared setup (Flags, Capitals, Recall), Recall and Category Elimination – redesign package E.
+ * Plain CSS with the design tokens (src/ui/tokens.css) and theme colours (theme-tokens.css). Never styles .ui-* classes –
+ * those belong to src/ui/ui.css. Every animation is gated by reduced motion (OS setting and Settings → Reduce motion);
+ * state is always shown by colour + text as well, never by motion alone.
+ */
+
+/* ---------- Setup: mode cards ---------- */
+.setup-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+}
+.setup-mode-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-height: 100%;
+  padding: var(--space-4);
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid rgb(var(--c-line) / .22);
+  border-radius: var(--r-lg);
+  background: rgb(var(--c-raised) / .55);
+  color: rgb(var(--c-text));
+  transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
+}
+.setup-mode-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: rgb(var(--tone) / .35);
+}
+.setup-mode-card:hover:not(:disabled) { border-color: rgb(var(--tone) / .6); background: rgb(var(--c-raised-hover) / .6); }
+.setup-mode-card[aria-pressed="true"] {
+  border-color: rgb(var(--tone));
+  background: rgb(var(--tone) / .1);
+  box-shadow: var(--e-glow);
+}
+.setup-mode-card[aria-pressed="true"]::before { background: rgb(var(--tone)); }
+.setup-mode-card:focus-visible { outline: 3px solid rgb(var(--c-focus)); outline-offset: 3px; }
+.setup-mode-card:disabled { opacity: .55; cursor: not-allowed; }
+.setup-mode-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 2rem; }
+.setup-mode-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  font-size: var(--fs-micro);
+  font-weight: 800;
+}
+.setup-mode-card[aria-pressed="true"] .setup-mode-check {
+  padding: .15rem .55rem;
+  border-radius: var(--r-pill);
+  background: rgb(var(--tone) / .18);
+}
+.setup-mode-title { font-size: var(--fs-h3); font-weight: var(--fw-black); line-height: 1.25; }
+.setup-mode-text { color: rgb(var(--c-muted)); font-size: var(--fs-small); line-height: 1.45; }
+.setup-mode-facts { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: auto; padding-top: var(--space-2); }
+.setup-mode-facts > span {
+  padding: .12rem .5rem;
+  border: 1px solid rgb(var(--c-line) / .25);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.setup-mode-footer { display: grid; gap: .35rem; color: rgb(var(--c-muted)); font-size: var(--fs-micro); font-weight: 700; }
+.setup-mode-footer .meter { width: 100%; }
+
+.setup-restored {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: rgb(var(--c-muted));
+  font-size: var(--fs-small);
+}
+
+/* Ranked / practice clarity next to the Start button. */
+.setup-skin .best-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: rgb(var(--c-text)); }
+.setup-rank {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .15rem .6rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+}
+.setup-rank.is-ranked { border-color: rgb(var(--c-success) / .5); background: rgb(var(--c-success) / .12); }
+.setup-rank.is-practice { border-color: rgb(var(--c-warning) / .55); background: rgb(var(--c-warning) / .12); }
+.setup-best-text { color: rgb(var(--c-muted)); font-weight: 650; }
+@media (max-width: 640px) {
+  /* style.css hides the best line on small screens; ranked vs practice must stay visible. */
+  .setup-skin .start-bar .best-line { display: flex; }
+  .setup-skin .setup-best-text { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduce"]) .setup-mode-card:hover:not(:disabled) { transform: translateY(-2px); }
+}
+
+/* ---------- Play: shared typing console ---------- */
+.typing-shell { max-width: 1180px; margin-inline: auto; width: 100%; }
+.typing-console {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid rgb(var(--tone) / .35);
+  border-radius: var(--r-xl);
+  background: rgb(var(--c-surface) / .9);
+  box-shadow: var(--e-2);
+}
+@media (min-width: 900px) { .recall-play .typing-console { position: sticky; top: .75rem; z-index: 6; } }
+.typing-console-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.typing-count { display: flex; align-items: baseline; gap: .15rem; line-height: 1; }
+.typing-count strong { font-size: var(--fs-h1); font-weight: var(--fw-black); color: rgb(var(--tone)); }
+.typing-count span { color: rgb(var(--c-muted)); font-weight: 800; }
+html[data-theme="light"] .typing-count strong { color: rgb(var(--c-text)); }
+input.typing-input:focus { border-color: rgb(var(--tone)) !important; box-shadow: 0 0 0 5px rgb(var(--tone) / .16); }
+.typing-hint { min-height: 1.4rem; }
+.typing-actions { justify-content: flex-end; }
+.typing-board { margin-top: var(--space-4); }
+.typing-subline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+
+/* Found feed (sidebar on wide screens, under the console on narrow ones). */
+.typing-feed-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid rgb(var(--c-line) / .18);
+  border-radius: var(--r-lg);
+  background: rgb(var(--c-surface) / .86);
+}
+.typing-aside-title { font-size: var(--fs-small); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: rgb(var(--c-muted)); }
+.typing-aside-note { margin: 0; }
+@media (min-width: 1024px) {
+  .typing-feed { flex-direction: column; overflow: visible; }
+  .typing-feed li { width: 100%; border-radius: var(--r-md); }
+}
+.typing-feed li.is-new { border-color: rgb(var(--tone) / .6); background: rgb(var(--tone) / .12); }
+
+/* Small status chip in the shell header (hints left). */
+.typing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 40px;
+  padding: .3rem .75rem;
+  border: 1px solid rgb(var(--tone) / .4);
+  border-radius: var(--r-pill);
+  background: rgb(var(--tone) / .1);
+  font-size: var(--fs-small);
+  font-weight: 750;
+}
+
+/* ---------- Elimination ---------- */
+.typing-guess { border-color: rgb(var(--tone) / .45); }
+.typing-guess.is-shaking { border-color: rgb(var(--c-danger)); }
+.typing-group header { gap: var(--space-2); }
+.typing-group header > span.num { margin-left: auto; }
+.typing-group-done {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .1rem .5rem;
+  border-radius: var(--r-pill);
+  background: rgb(var(--group) / .16);
+  color: rgb(var(--c-text));
+  font-size: var(--fs-micro);
+  font-weight: 800;
+}
+.typing-group-meter { display: block; height: 4px; margin: 0 1rem .4rem; border-radius: var(--r-pill); background: rgb(var(--c-line) / .15); overflow: hidden; }
+.typing-group-meter > span { display: block; height: 100%; border-radius: inherit; background: rgb(var(--group)); transition: width var(--dur-slow) var(--ease-out); }
+.typing-group.is-rewarded { border-color: rgb(var(--group)); }
+
+/* ---------- Results ---------- */
+.typing-results { max-width: 1100px; margin-inline: auto; }
+.typing-result-line { color: rgb(var(--c-muted)); }
+.typing-result-line strong { color: rgb(var(--c-text)); }
+.typing-review { margin-top: var(--space-6); }
+.typing-review-title { margin-bottom: var(--space-3); font-size: var(--fs-h2); font-weight: var(--fw-black); }
+.elim-review .elim-cands-hint { margin-bottom: var(--space-3); }
+
+/* ---------- Motion (opt-in only) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduce"]) .typing-feed li.is-new { animation: typing-pop var(--dur-slow) var(--ease-spring); }
+  html:not([data-motion="reduce"]) .typing-guess.is-shaking { animation: typing-shake .32s var(--ease-out); }
+  html:not([data-motion="reduce"]) .typing-group.is-rewarded { animation: typing-reward var(--dur-reveal) var(--ease-out); }
+}
+/* style.css animates the Recall input shake unconditionally – switch it off when motion is reduced. */
+@media (prefers-reduced-motion: reduce) { input.recall-input.is-shaking { animation: none; } }
+html[data-motion="reduce"] input.recall-input.is-shaking { animation: none; }
+
+@keyframes typing-pop {
+  0% { transform: scale(.9); opacity: .3; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes typing-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-7px); }
+  50% { transform: translateX(6px); }
+  75% { transform: translateX(-3px); }
+}
+@keyframes typing-reward {
+  0% { box-shadow: inset 0 4px 0 rgb(var(--group)), 0 0 0 0 rgb(var(--group) / .5); }
+  40% { box-shadow: inset 0 4px 0 rgb(var(--group)), 0 0 0 8px rgb(var(--group) / .22); }
+  100% { box-shadow: inset 0 4px 0 rgb(var(--group)), 0 0 0 0 rgb(var(--group) / 0); }
+}
+
+/* High contrast: solid borders instead of tints. */
+html[data-contrast="more"] .setup-mode-card,
+html[data-contrast="more"] .typing-console,
+html[data-contrast="more"] .typing-feed-card { border-color: rgb(var(--c-line)); }
+html[data-contrast="more"] .setup-mode-card[aria-pressed="true"] { outline: 2px solid rgb(var(--c-text)); outline-offset: -2px; }

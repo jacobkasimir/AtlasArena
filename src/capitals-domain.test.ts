@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CapitalCountry } from "./domain";
+import {
+  acceptedNames, attemptWord, confirmedStreak, nextStepLabel, previousBestScore, reviewOutcome, survivalMissed,
+} from "./capitals-domain";
 import { capitalPercentage, capitalPool, classifyCapitalAnswer, isStrictCapitalBest, normalizeCapitalText, selectUnambiguousCapitals, structuredCapitalOptions } from "./capitals-domain";
 import { capitalsDemo } from "./capitals-demo";
 
@@ -102,5 +105,42 @@ describe("Capitals local session flow", () => {
     expect(result.current?.points).toBe(0);
     expect(result.score).toBe(0);
     expect(result.current?.acceptedAnswers?.map(answer => answer.name)).toEqual(["Washington, D.C."]);
+  });
+});
+
+describe("Play-screen helpers (display only)", () => {
+  const e = (position: number, outcome: "pending" | "correct" | "incorrect" | "skipped") => ({ position, outcome });
+
+  it("counts the streak from confirmed outcomes in round order and ignores pending entries", () => {
+    expect(confirmedStreak([])).toBe(0);
+    expect(confirmedStreak([e(3, "correct"), e(1, "incorrect"), e(2, "correct"), e(4, "pending")])).toBe(2);
+    expect(confirmedStreak([e(1, "correct"), e(2, "skipped")])).toBe(0);
+  });
+
+  it("detects the first miss of a survival round, including the current question", () => {
+    expect(survivalMissed([e(1, "correct")], e(2, "pending"))).toBe(false);
+    expect(survivalMissed([e(1, "correct")], e(2, "skipped"))).toBe(true);
+    expect(survivalMissed([e(1, "incorrect")])).toBe(true);
+  });
+
+  it("labels the step after a question: last question or survival miss lead to the results", () => {
+    expect(nextStepLabel({ answered: 2, total: 5 }, "incorrect", "Next flag")).toBe("Next flag");
+    expect(nextStepLabel({ answered: 2, total: 5, survival: true }, "correct", "Next flag")).toBe("Next flag");
+    expect(nextStepLabel({ answered: 2, total: 5, survival: true }, "skipped", "Next flag")).toBe("View results");
+    expect(nextStepLabel({ answered: 5, total: 5 }, "correct", "Next question")).toBe("View results");
+  });
+
+  it("maps review outcomes, attempt words, accepted names and previous bests", () => {
+    expect(reviewOutcome("pending")).toBeNull();
+    expect(reviewOutcome("skipped")).toBe("skipped");
+    expect([1, 2, 3].map(attemptWord)).toEqual(["first", "second", "third"]);
+    expect(acceptedNames([{ name: "Pretoria", primary: false }, { name: "Cape Town", primary: true }, { name: "Pretoria", primary: false }]))
+      .toEqual(["Cape Town", "Pretoria"]);
+    expect(acceptedNames(null)).toEqual([]);
+    const top = [{ id: "now", score: 900 }, { id: "old", score: 700 }];
+    expect(previousBestScore("new_best", top, "now")).toBe(700);
+    expect(previousBestScore("not_best", top)).toBe(900);
+    expect(previousBestScore("first_run", top)).toBeNull();
+    expect(previousBestScore("unranked", top)).toBeNull();
   });
 });

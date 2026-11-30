@@ -22,12 +22,13 @@ export async function demoPersonalBests(): Promise<PersonalBest[]> {
   const flags: Run[] = flagsDemo.sessions().filter((s) => s.state === "completed" && !s.sampleSize).map((s) => ({
     key: s.poolSignature, game: "flags", mode: s.direction, scope: s.scope ?? "all", region: s.region, pool: s.poolTier,
     selectedCodes: s.selectedCodes ?? [], timeLimitSeconds: s.timeLimitSeconds ?? null, total: s.total, correct: s.correct,
-    score: s.score, maxScore: s.maxScore, elapsedMs: s.elapsedMs ?? 0, completedAt: s.completedAt ?? "",
+    score: s.score, maxScore: s.maxScore, elapsedMs: s.elapsedMs ?? 0, completedAt: s.completedAt ?? "", survival: Boolean(s.survival),
   }));
   const capitals: Run[] = capitalsDemo.sessions().filter((s) => s.state === "completed" && !s.sampleSize).map((s) => ({
     key: `${s.direction}|${s.poolSignature}`, game: "capitals", mode: s.direction, scope: s.scope ?? "all", region: s.region, pool: s.poolMode,
     selectedCodes: s.poolMode === "manual" ? s.selectedCodes : [], timeLimitSeconds: s.timeLimitSeconds ?? null, total: s.total,
     correct: s.correct, score: s.score, maxScore: s.total * 100, elapsedMs: s.elapsedMs ?? 0, completedAt: s.completedAt ?? "",
+    survival: Boolean(s.survival),
   }));
   const recall: Run[] = recallDemo.sessions().filter((s) => s.state === "completed" && s.signature).map((s) => ({
     key: s.signature!, game: "recall", mode: s.kind, scope: s.scope, region: s.region, pool: s.pool ?? "all",

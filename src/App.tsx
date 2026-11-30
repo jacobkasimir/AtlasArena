@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { Icon, type IconName } from "./icons";
-import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Icon } from "./icons";
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, configurationError, isDemo, supabase } from "./api";
 import { ErrorBox, Loading, OfflineBanner } from "./components";
 import { PhoneSuggestion } from "./PhoneSuggestion";
@@ -10,6 +10,8 @@ import { Auth, AuthRedirect, Onboarding, Protected } from "./Auth";
 import PlayerWindow from "./PlayerWindow";
 import { ProfilePage } from "./Profile";
 import { Settings } from "./Settings";
+import { PageTransition } from "./ui/PageTransition";
+import { bottomTabs, isPlayPath, playNowPath, primaryNav, rememberGame } from "./ui/nav";
 
 const Admin = lazy(() => import("./Admin"));
 const Explorer = lazy(() => import("./Explorer"));
@@ -19,19 +21,14 @@ const Recall = lazy(() => import("./Recall"));
 const Elimination = lazy(() => import("./Elimination"));
 const Hub = lazy(() => import("./Hub"));
 const Review = lazy(() => import("./Review"));
+// Interim pages created by package A; packages B (Games, Challenges) and G (Achievements, Statistics) replace them.
+const Games = lazy(() => import("./Games"));
+const Challenges = lazy(() => import("./Challenges"));
+const AchievementsPage = lazy(() => import("./AchievementsPage"));
+const StatisticsPage = lazy(() => import("./StatisticsPage"));
 const QuizSetup = lazy(() => import("./Quiz").then((module) => ({ default: module.QuizSetup })));
 const Game = lazy(() => import("./Quiz").then((module) => ({ default: module.Game })));
 const Results = lazy(() => import("./Quiz").then((module) => ({ default: module.Results })));
-
-const tabs = [
-  { to: "/home", label: "Home", icon: "home" },
-  { to: "/quiz", label: "Quiz", icon: "quiz" },
-  { to: "/flags", label: "Flags", icon: "flag" },
-  { to: "/capitals", label: "Capitals", icon: "capital" },
-  { to: "/recall", label: "Recall", icon: "recall" },
-  { to: "/elimination", label: "Elimination", icon: "funnel" },
-  { to: "/explorer", label: "Explorer", icon: "explorer" },
-] satisfies { to: string; label: string; icon: IconName }[];
 
 function Layout() {
   const location = useLocation();
@@ -133,7 +130,9 @@ function Layout() {
   useEffect(() => {
     const title = document.querySelector("main h1") as HTMLElement | null;
     title?.focus({ preventScroll: true });
+    rememberGame(location.pathname);
   }, [location.pathname]);
+  const playNow = playNowPath();
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -154,74 +153,79 @@ function Layout() {
         Skip to content
       </a>
       <header className="app-header border-b border-line/15">
-        <div className="shell flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="shell topbar">
           <Link to="/home" className="brand-link" aria-label="Atlas Arena – Home">
             <img className="brand-mark logo-light" src="/icons/light-transparent.png" alt="" />
             <img className="brand-mark logo-dark" src="/icons/dark.png" alt="" />
             <img className="brand-wordmark wordmark-light" src="/icons/text_light-transparent.png" alt="" />
             <img className="brand-wordmark wordmark-dark" src="/icons/text_dark.png" alt="" />
           </Link>
-          <nav aria-label="Primary" className="topbar-nav flex flex-wrap gap-1 items-center">
-            {identity && (
-              <>
-                {tabs.map((tab) => (
-                  <NavLink key={tab.to} to={tab.to} className="topbar-game-link">
-                    {tab.label}
-                  </NavLink>
-                ))}
-                {identity.isAdmin && (
-                  <NavLink className="admin-nav-link" to="/admin" aria-label="Admin area">
-                    Admin
-                  </NavLink>
-                )}
+          {identity && (
+            <nav aria-label="Primary" className="topbar-nav">
+              {primaryNav.map((item) => (
                 <NavLink
-                  className="topbar-icon"
-                  to="/profile"
-                  aria-label="Your Atlas — personal explorer and statistics"
-                  title="Your Atlas · Personal explorer"
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `topbar-link${isActive || (item.to === "/games" && isPlayPath(location.pathname)) ? " active" : ""}`
+                  }
                 >
-                  <ChartIcon />
+                  <Icon name={item.icon} size={18} />
+                  {item.label}
                 </NavLink>
-                <NavLink className="topbar-icon" to="/settings" aria-label="Settings" title="Settings">
-                  <SettingsIcon />
+              ))}
+              {identity.isAdmin && (
+                <NavLink className="admin-nav-link" to="/admin" aria-label="Admin area">
+                  Admin
                 </NavLink>
-                <div className="player-controls">
+              )}
+            </nav>
+          )}
+          {identity && (
+            <div className="topbar-actions">
+              <Link className="primary play-now" to={playNow} aria-label="Play now">
+                <Icon name="play" size={16} />
+                <span className="play-now-text">Play now</span>
+              </Link>
+              <NavLink className="topbar-icon" to="/settings" aria-label="Settings" title="Settings">
+                <Icon name="gear" size={21} />
+              </NavLink>
+              <div className="player-controls">
+                <button
+                  ref={menuButtonRef}
+                  className="user-menu-button"
+                  aria-label={`Open player panel for ${identity.username}`}
+                  aria-expanded={playerWindow}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setConfirmAccountAction(false);
+                    setMenuMessage("");
+                    setPlayerWindow(true);
+                  }}
+                >
+                  <span className="player-avatar" aria-hidden="true">
+                    {avatars[identity.avatar] ?? avatars[0]}
+                  </span>
+                  <span className="user-name">{identity.username}</span>
+                </button>
+                {!isDemo && (
                   <button
-                    ref={menuButtonRef}
-                    className="user-menu-button"
-                    aria-label={`Open player panel for ${identity.username}`}
-                    aria-expanded={playerWindow}
-                    aria-haspopup="dialog"
+                    className="account-action-icon"
+                    type="button"
+                    aria-label={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
+                    title={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
                     onClick={() => {
-                      setConfirmAccountAction(false);
                       setMenuMessage("");
+                      setConfirmAccountAction(true);
                       setPlayerWindow(true);
                     }}
                   >
-                    <span className="player-avatar" aria-hidden="true">
-                      {avatars[identity.avatar] ?? avatars[0]}
-                    </span>
-                    <span className="user-name">{identity.username}</span>
+                    <Icon name={identity.isAnonymous ? "login" : "logout"} size={19} />
                   </button>
-                  {!isDemo && (
-                    <button
-                      className="account-action-icon"
-                      type="button"
-                      aria-label={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
-                      title={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
-                      onClick={() => {
-                        setMenuMessage("");
-                        setConfirmAccountAction(true);
-                        setPlayerWindow(true);
-                      }}
-                    >
-                      {identity.isAnonymous ? <SignInIcon /> : <SignOutIcon />}
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </nav>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </header>
       {identity && playerWindow && (
@@ -241,9 +245,13 @@ function Layout() {
         </div>
       )}
       {identity && (
-        <nav className="bottom-tabs" aria-label="Games">
-          {tabs.slice(0, 5).map((tab) => (
-            <NavLink key={tab.to} to={tab.to}>
+        <nav className="bottom-tabs" aria-label="Sections">
+          {bottomTabs.map((tab) => (
+            <NavLink
+              key={tab.to}
+              to={tab.to}
+              className={({ isActive }) => (isActive || (tab.to === "/games" && isPlayPath(location.pathname)) ? "active" : "")}
+            >
               <Icon name={tab.icon} size={21} />
               {tab.label}
             </NavLink>
@@ -254,7 +262,9 @@ function Layout() {
       <PhoneSuggestion />
       <main id="main" className="shell py-8 md:py-12">
         <Suspense fallback={<Loading />}>
-          <Outlet context={{ onProfileUpdated: updateProfileIdentity, isAdmin: Boolean(identity?.isAdmin) }} />
+          <PageTransition>
+            <Outlet context={{ onProfileUpdated: updateProfileIdentity, isAdmin: Boolean(identity?.isAdmin) }} />
+          </PageTransition>
         </Suspense>
       </main>
       <footer className="shell py-8 text-sm muted border-t border-line/15">
@@ -265,37 +275,12 @@ function Layout() {
   );
 }
 
-function ChartIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 19V5m0 14h16M8 16v-5m4 5V7m4 9v-7m4 7V4" />
-    </svg>
-  );
-}
-function SettingsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
-      <path
-        d="m19.4 15 .1.1 1.2.9-1.4 2.4-1.4-.6a8 8 0 0 1-1.5.9l-.2 1.5h-2.8l-.2-1.5a8 8 0 0 1-1.5-.9l-1.4.6-1.4-2.4 1.2-.9a7 7 0 0 1 0-1.8l-1.2-.9 1.4-2.4 1.4.6a8 8 0 0 1 1.5-.9l.2-1.5h2.8l.2 1.5a8 8 0 0 1 1.5.9l1.4-.6 1.4 2.4-1.2.9a7 7 0 0 1 0 1.8Z"
-        transform="translate(-1 -1)"
-      />
-    </svg>
-  );
-}
-function SignOutIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M10 5H5v14h5M14 8l4 4-4 4m4-4H9" />
-    </svg>
-  );
-}
-function SignInIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M14 5h5v14h-5M10 8l-4 4 4 4m-4-4h10" />
-    </svg>
-  );
+/** /profile#statistics and /profile#achievements moved to their own pages; old links keep working. */
+function ProfileRoute() {
+  const { hash } = useLocation();
+  if (hash === "#statistics") return <Navigate to="/statistics" replace />;
+  if (hash === "#achievements") return <Navigate to="/achievements" replace />;
+  return <ProfilePage />;
 }
 
 export default function App() {
@@ -342,10 +327,42 @@ export default function App() {
           }
         />
         <Route
+          path="games"
+          element={
+            <Protected>
+              <Games />
+            </Protected>
+          }
+        />
+        <Route
+          path="challenges"
+          element={
+            <Protected>
+              <Challenges />
+            </Protected>
+          }
+        />
+        <Route
+          path="achievements"
+          element={
+            <Protected>
+              <AchievementsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="statistics"
+          element={
+            <Protected>
+              <StatisticsPage />
+            </Protected>
+          }
+        />
+        <Route
           path="profile"
           element={
             <Protected>
-              <ProfilePage />
+              <ProfileRoute />
             </Protected>
           }
         />

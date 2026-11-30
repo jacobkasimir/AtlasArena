@@ -85,9 +85,13 @@ it("separates practice XP and computes levels", () => {
   expect(eligibleXP("practice", 10, 10)).toBe(0);
   expect(eligibleXP("classic", 10, 10)).toBe(120);
   expect(eligibleXP("timed", 0, 0)).toBe(0);
+  // Levels follow progression.ts: 50 XP for level 2, 140 for level 3, +40 XP more per level.
   expect(level(0)).toBe(1);
-  expect(level(499)).toBe(1);
-  expect(level(500)).toBe(2);
+  expect(level(49)).toBe(1);
+  expect(level(50)).toBe(2);
+  expect(level(139)).toBe(2);
+  expect(level(140)).toBe(3);
+  expect(level(500)).toBe(5);
 });
 
 function luminance(hex: string) {

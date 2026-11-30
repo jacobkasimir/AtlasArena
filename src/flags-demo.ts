@@ -2,6 +2,8 @@
 // Mirrors the server RPC shapes, including practice samples and time limits.
 import countries from "./demo-countries.json";
 import { FlagsBestBoard, FlagsDirection, FlagsEntry, FlagsPoolTier, FlagsSession, FlagsSetup, RoundOptions } from "./domain";
+import { flagsRoundXp } from "./progression";
+import { demoAwardXp } from "./xp-demo";
 
 type DemoCountry = { code: string; name: string; region: string; difficulty: string; flag: string };
 const key = "atlas-flags-demo-v1";
@@ -74,6 +76,14 @@ function complete(store: Store, s: FlagsSession) {
     id: x.id, score: x.score, maxScore: maxScore(x), elapsedMs: x.elapsedMs ?? 0, correct: x.correct, incorrect: x.incorrect,
     skipped: x.skipped, completedAt: x.completedAt ?? "",
   }));
+  // Survival: places never reached are not part of the result.
+  if (s.survival) s.entries = s.entries.filter((e) => e.outcome !== "pending");
+  const award = demoAwardXp("flags", s.id, s.poolSignature, flagsRoundXp({
+    ranked: !s.sampleSize, total: s.total, correct: s.correct, hintsUsed: s.hintsUsed,
+    correctWithoutHint: s.entries.filter((e) => e.outcome === "correct" && !e.hintUsed).length,
+  }));
+  s.xpGained = award?.xp ?? 0;
+  s.xpDetails = award ? { flags: award } : {};
 }
 
 /** Ends a timed round whose time is up; open flags count as skipped. */
@@ -140,6 +150,8 @@ export const flagsDemo = {
     const store = read();
     const existing = store.sessions.find((s) => s.id === requestId);
     if (existing) return sessionClone(refresh(existing));
+    const survival = Boolean(options.survival);
+    if (survival && (options.size || options.limit)) throw new Error("Survival rounds play the whole set without a time limit.");
     const picks = new Set(options.picks);
     const all = (countries as DemoCountry[]).filter((c) =>
       (region === null || c.region === region) && (poolTier !== "easy" || isEasy(c)) && (poolTier !== "manual" || picks.has(c.code)));
@@ -152,12 +164,14 @@ export const flagsDemo = {
     const codes = poolTier === "manual" ? [...picks].sort() : [];
     const s: FlagsSession = {
       id: requestId, direction, region, poolTier,
-      poolSignature: sample ? `practice-${requestId}` : `demo-${region ?? "all"}-${poolTier}-${direction}-${options.scope}-${options.limit ?? "none"}-${codes.join(",")}`,
+      poolSignature: sample ? `practice-${requestId}`
+        : `demo-${region ?? "all"}-${poolTier}-${direction}-${options.scope}-${options.limit ?? "none"}-${codes.join(",")}${survival ? "-survival" : ""}`,
       rulesVersion: 1, state: "active", paused: false, pausedAt: null, pausedTotalMs: 0, createdAt: now.toISOString(), completedAt: null,
       elapsedMs: 0, serverNow: now.toISOString(), total: entries.length, maxScore: entries.length * 100, currentPosition: 1, answered: 0,
       score: 0, correct: 0, incorrect: 0, skipped: 0, hintsUsed: 0, current: entries[0], entries, finalBadge: null, topFive: [],
       scope: options.scope, sampleSize: sample, timeLimitSeconds: options.limit, selectedCodes: codes, selectedCount: codes.length,
       deadlineAt: options.limit ? new Date(now.getTime() + options.limit * 1000).toISOString() : null,
+      survival,
     };
     store.snapshots[s.id] = ordering;
     store.sessions.push(s);
@@ -227,8 +241,10 @@ export const flagsDemo = {
   async next(id: string, _requestId: string): Promise<FlagsSession> {
     const store = read(), s = get(store, id);
     if (expire(store, s)) return timeUp(store, s);
-    if (current(s)?.outcome === "pending") throw new Error("Answer this flag before moving on.");
-    if ((s.currentPosition ?? 1) >= s.total) complete(store, s);
+    const open = current(s);
+    if (open?.outcome === "pending") throw new Error("Answer this flag before moving on.");
+    // Survival: the first miss ends the round.
+    if ((s.currentPosition ?? 1) >= s.total || (s.survival && (open?.outcome === "incorrect" || open?.outcome === "skipped"))) complete(store, s);
     else s.currentPosition = (s.currentPosition ?? 1) + 1;
     save(store);
     return sessionClone(refresh(s));

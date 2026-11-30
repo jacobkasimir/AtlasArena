@@ -6,6 +6,8 @@ import {
   RecallAnswerResult, RecallChoice, RecallEntry, RecallLang, RecallSession, RecallSetup,
   normalizeRecall, recallHash
 } from "./recall-domain";
+import { recallRoundXp } from "./progression";
+import { demoAwardXp } from "./xp-demo";
 
 type StoredEntry = { position: number; code: string; region: string; country: string; answer: string;
   aliases: { key: string; lang: RecallLang }[]; foundAt: string | null; matched: string | null; lang: RecallLang | null };
@@ -45,6 +47,11 @@ function finalize(sessions: Stored[], session: Stored, reason: NonNullable<Recal
   session.state = "completed"; session.endReason = reason; session.completedAt = new Date(end).toISOString(); session.elapsedMs = elapsed;
   session.badge = !session.signature ? "unranked" : !previous ? "first_run"
     : session.found > previous.found || (session.found === previous.found && elapsed < previous.elapsedMs) ? "new_best" : "not_best";
+  const award = session.signature
+    ? demoAwardXp("recall", session.id, session.signature, recallRoundXp({ ranked: true, total: session.total, found: session.found }))
+    : null;
+  session.xpGained = award?.xp ?? 0;
+  session.xpDetails = award ? { recall: award } : {};
 }
 
 function expire(sessions: Stored[], session: Stored) {

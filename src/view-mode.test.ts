@@ -79,6 +79,9 @@ const roundTrips: [string, string][] = [
   ["/elimination", "/elimination"],
   ["/elimination/play/e1", "/elimination/play/e1"],
   ["/profile", "/profile"],
+  ["/games", "/games"],
+  ["/statistics", "/profile/statistics"],
+  ["/achievements", "/profile/achievements"],
   ["/settings", "/settings"],
   ["/onboarding", "/onboarding"],
 ];
@@ -90,10 +93,10 @@ describe("routeMap", () => {
   });
 
   it("maps phone-only and nested screens to the nearest desktop screen", () => {
-    expect(routeMap.phoneToDesktop("/games")).toEqual({ path: "/home", exact: true });
     expect(routeMap.phoneToDesktop("/welcome")).toEqual({ path: "/", exact: true });
     expect(routeMap.phoneToDesktop("/sign-in")).toEqual({ path: "/auth", exact: true });
-    expect(routeMap.phoneToDesktop("/profile/statistics")).toEqual({ path: "/profile", exact: false });
+    expect(routeMap.phoneToDesktop("/profile/edit")).toEqual({ path: "/profile", exact: false });
+    expect(routeMap.phoneToDesktop("/profile/leaderboard")).toEqual({ path: "/challenges", exact: false });
     expect(routeMap.phoneToDesktop("/elimination/results/e1")).toEqual({ path: "/elimination/play/e1", exact: true });
     expect(routeMap.phoneToDesktop("/quiz/whatever")).toEqual({ path: "/quiz", exact: false });
     expect(routeMap.phoneToDesktop("/nowhere")).toEqual({ path: "/home", exact: false });
@@ -104,6 +107,7 @@ describe("routeMap", () => {
     expect(routeMap.desktopToPhone("/home/")).toEqual({ path: "/", exact: true });
     expect(routeMap.desktopToPhone("/nowhere/at/all")).toEqual({ path: "/", exact: false });
     expect(routeMap.desktopToPhone("/flags/strange")).toEqual({ path: "/flags", exact: false });
+    expect(routeMap.desktopToPhone("/challenges")).toEqual({ path: "/", exact: false });
     for (const path of ["/auth", "/explorer", "/admin", "/review", "/review/r1"]) expect(routeMap.desktopToPhone(path)).toBeNull();
   });
 

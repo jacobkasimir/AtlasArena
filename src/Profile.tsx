@@ -1,13 +1,92 @@
 import { FormEvent, useRef, useState } from "react";
 import { Icon } from "./icons";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, Navigate, useLocation, useOutletContext } from "react-router-dom";
 import { api, isDemo } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
-import { Mode, avatarLabels, avatars, categories, countryFlagAvatarCount, level } from "./domain";
+import { avatarLabels, avatars, categories, countryFlagAvatarCount } from "./domain";
+import { levelProgress } from "./progression";
 import { accuracy, modeNames } from "./quiz-meta";
+import { LevelBadge, XpBar } from "./ui";
+import "./styles/progress.css";
 
 import { AccountActions, GuestSessionRecovery, authMessage } from "./Auth";
-import { Statistics } from "./Statistics";
+
+/** Daily streak (online only) and leaderboard rank for the player card. Failures just hide the chips. */
+async function loadStanding(): Promise<{ streak: number | null; rank: number | null; players: number }> {
+  const [daily, board] = await Promise.all([
+    isDemo ? Promise.resolve(null) : api.dailyStatus().catch(() => null),
+    api.leaderboard("all").catch(() => null),
+  ]);
+  return {
+    streak: daily ? daily.streak.current : null,
+    rank: board?.currentRank ?? null,
+    players: board?.totalPlayers ?? 0,
+  };
+}
+
+function PlayerCard({ username, avatar, xp, games, correct, incorrect }: {
+  username: string; avatar: number; xp: number; games: number; correct: number; incorrect: number;
+}) {
+  const standing = useLoad(loadStanding);
+  const progress = levelProgress(xp);
+  return (
+    <section className="progress-player" aria-labelledby="player-card-title">
+      <div className="progress-player-id">
+        <span className="progress-player-avatar" aria-hidden="true">
+          {avatars[avatar] ?? avatars[0]}
+        </span>
+        <div className="min-w-0">
+          <p className="eyebrow">{isDemo ? "Local demo" : "Personal explorer"}</p>
+          <h2 id="player-card-title" className="progress-player-name">
+            {username}
+          </h2>
+          <p className="muted text-sm num">
+            Level {progress.level} · {xp.toLocaleString("en-US")} XP
+          </p>
+        </div>
+        <LevelBadge xp={xp} size="lg" />
+      </div>
+      <XpBar xp={xp} />
+      <ul className="progress-player-chips" aria-label="Streak, rank and games">
+        {!isDemo && (
+          <li title="Days in a row with a finished daily challenge">
+            <Icon name="flame" size={15} />
+            {standing.data?.streak != null ? (
+              <><strong className="num">{standing.data.streak}</strong> day streak</>
+            ) : (
+              "Daily streak —"
+            )}
+          </li>
+        )}
+        <li title="All-time XP ranking">
+          <Icon name="podium" size={15} />
+          {standing.data?.rank ? (
+            <>Rank <strong className="num">#{standing.data.rank}</strong> of {standing.data.players.toLocaleString("en-US")}</>
+          ) : standing.data ? (
+            "Not ranked yet"
+          ) : (
+            "Rank —"
+          )}
+        </li>
+        <li>
+          <Icon name="gamepad" size={15} />
+          <strong className="num">{games.toLocaleString("en-US")}</strong> quiz games · {accuracy(correct, incorrect)} accuracy
+        </li>
+      </ul>
+      <nav className="progress-player-links" aria-label="Your progress">
+        <Link className="secondary" to="/statistics">
+          <Icon name="chart" size={16} /> Statistics
+        </Link>
+        <Link className="secondary" to="/achievements">
+          <Icon name="medal" size={16} /> Achievements
+        </Link>
+        <Link className="text-link" to="/statistics#xp-rules">
+          How XP works
+        </Link>
+      </nav>
+    </section>
+  );
+}
 
 export function AvatarPicker({ value }: { value: number }) {
   const initial = Number.isInteger(value) && value >= 0 && value < avatars.length ? value : 0;
@@ -73,6 +152,13 @@ export function AvatarPicker({ value }: { value: number }) {
   );
 }
 export function ProfilePage() {
+  // "How XP works" moved to the statistics page; old links (/profile#xp-rules) keep working.
+  const { hash } = useLocation();
+  if (hash === "#xp-rules") return <Navigate to="/statistics#xp-rules" replace />;
+  return <ProfileBody />;
+}
+
+function ProfileBody() {
   const { onProfileUpdated } = useOutletContext<{ onProfileUpdated: (username: string, avatar: number) => void }>();
   const [offset, setOffset] = useState(0);
   const { data, error, reload } = useLoad(() => api.dashboard(offset), offset);
@@ -118,7 +204,7 @@ export function ProfilePage() {
             Your explorer profile
           </h1>
         </div>
-        <p className="muted">Your identity, progress, and personal bests.</p>
+        <p className="muted">Your identity, level and recent quiz games.</p>
       </div>
       <div className="profile-layout mt-6">
         <form className="card profile-form space-y-5" onSubmit={save} key={data.profile.username}>
@@ -158,29 +244,15 @@ export function ProfilePage() {
           </button>
           <p role="status">{message}</p>
         </form>
-        <section className="card profile-summary">
-          <div className="profile-avatar-display">
-            <span aria-hidden="true">{avatars[data.profile.avatar]}</span>
-            <div>
-              <p className="eyebrow">PERSONAL EXPLORER</p>
-              <strong>{data.profile.username}</strong>
-            </div>
-          </div>
-          <h2 className="text-2xl font-bold mt-4">Level {level(data.profile.xp)}</h2>
-          <p className="muted">
-            {data.profile.xp} XP · {500 - (data.profile.xp % 500)} XP to next level
-          </p>
-          <progress className="w-full my-5" max={500} value={data.profile.xp % 500} aria-label="Level progress" />
-          <p>
-            {data.totals.games} completed games · {accuracy(data.totals.correct, data.totals.incorrect)} accuracy
-          </p>
-          <h3 className="font-bold mt-6 mb-2">Quiz best scores</h3>
-          {(["classic", "timed", "endless"] as Mode[]).map((m) => (
-            <p key={m} className="flex justify-between py-2 border-b border-line/15">
-              <span>{modeNames[m]}</span>
-              <strong>{data.best[m] ?? "—"}</strong>
-            </p>
-          ))}
+        <div className="card profile-summary">
+          <PlayerCard
+            username={data.profile.username}
+            avatar={data.profile.avatar}
+            xp={data.profile.xp}
+            games={data.totals?.games ?? 0}
+            correct={data.totals?.correct ?? 0}
+            incorrect={data.totals?.incorrect ?? 0}
+          />
           <h3 className="font-bold mt-6 mb-2">Favorite topics</h3>
           <div className="profile-favorite-tags">
             {data.profile.favorites.length ? (
@@ -195,9 +267,8 @@ export function ProfilePage() {
               Content administration
             </Link>
           )}
-        </section>
+        </div>
       </div>
-      <Statistics />
       <div className="section-heading mt-9 mb-4">
         <div>
           <p className="eyebrow">YOUR JOURNEY</p>

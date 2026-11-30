@@ -2,13 +2,14 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import LeaderboardDialog, { LeaderboardBody, activeLabel } from "./Leaderboard";
 import type { Leaderboard, LeaderboardPlayer } from "./domain";
+import { levelFor } from "./progression";
 
 const leaderboard = vi.fn();
 vi.mock("./api", () => ({ isDemo: false, api: { leaderboard: (period: string) => leaderboard(period) } }));
 afterEach(() => { cleanup(); leaderboard.mockReset(); });
 
 const player = (rank: number, username: string, xp: number, extra: Partial<LeaderboardPlayer> = {}): LeaderboardPlayer => ({
-  rank, username, avatar: 0, xp, points: xp, level: 1 + Math.floor(xp / 500), games: 4, accuracy: 80,
+  rank, username, avatar: 0, xp, points: xp, level: levelFor(xp), games: 4, accuracy: 80,
   bestStreak: 10, dailyStreak: 0, lastPlayedAt: new Date().toISOString(), isYou: false, ...extra,
 });
 
@@ -29,7 +30,7 @@ it("shows the podium, the ranked list with level and streaks, and your pinned st
   const mine = screen.getByRole("region", { name: "Your standing" });
   expect(within(mine).getByText("#5")).toBeInTheDocument();
   expect(within(mine).getByText("of 30")).toBeInTheDocument();
-  expect(within(mine).getByText("Lv 2")).toBeInTheDocument();
+  expect(within(mine).getByText("Lv 6")).toBeInTheDocument();
   expect(mine).toHaveTextContent("Earn 11 XP to pass Dan for #4.");
   expect(mine).toHaveTextContent("20 best streak");
   expect(mine).toHaveTextContent("3 daily streak");

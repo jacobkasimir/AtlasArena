@@ -54,6 +54,18 @@ const paths = {
   chevronLeft: <path d="m15 5-7 7 7 7" />,
   chevronRight: <path d="m9 5 7 7-7 7" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  play: <path d="M7 4.5v15l12-7.5z" />,
+  pause: <path d="M8 5v14M16 5v14" />,
+  heart: <path d="M12 20.5s-8-4.8-8-10.6A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.9c0 5.8-8 10.6-8 10.6z" />,
+  chart: <path d="M4 19V5m0 14h16M8 16v-5m4 5V7m4 9v-7m4 7V4" />,
+  login: <path d="M14 5h5v14h-5M10 8l-4 4 4 4m-4-4h10" />,
+  logout: <path d="M10 5H5v14h5M14 8l4 4-4 4m4-4H9" />,
+  xCircle: <><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6M15 9l-6 6" /></>,
+  skip: <path d="M5 5.5v13l9-6.5zM18 5v14" />,
+  arrowRight: <path d="M4.5 12h15M13.5 6l6 6-6 6" />,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></>,
+  refresh: <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" />,
+  gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /><circle cx="12" cy="12" r="6.6" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

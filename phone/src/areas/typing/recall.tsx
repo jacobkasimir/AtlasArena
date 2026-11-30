@@ -784,6 +784,7 @@ function Results() {
         timeMs={done.elapsedMs ?? undefined}
         ranked={ranked}
         newBest={ranked && done.badge === "new_best"}
+        xpEarned={done.xpGained ?? null}
       >
         <div className="ph-typing-hero-extra">
           <p className="ph-typing-eyebrow">{setTitle(done.kind, done.scope, done.region)}</p>

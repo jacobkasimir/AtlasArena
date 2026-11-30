@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import PlayerWindow, { formatPlayTime, levelProgress, type PlayerIdentity } from "./PlayerWindow";
+import PlayerWindow, { formatPlayTime, levelFor, levelProgress, type PlayerIdentity } from "./PlayerWindow";
 import type { Dashboard, Leaderboard } from "./domain";
 
 const mocks = vi.hoisted(() => ({
@@ -91,8 +91,12 @@ async function loaded() {
 }
 
 it("computes level progress and play time", () => {
-  expect(levelProgress(1730)).toEqual({ level: 4, into: 230, needed: 270, percent: 46 });
-  expect(levelProgress(-5)).toMatchObject({ level: 1, into: 0 });
+  // Curve-agnostic: the level rule lives in src/progression.ts.
+  const progress = levelProgress(1730);
+  expect(progress.level).toBe(levelFor(1730));
+  expect(progress.xpIntoLevel + progress.xpToNext).toBe(progress.xpForLevel);
+  expect(progress.xpIntoLevel).toBeGreaterThanOrEqual(0);
+  expect(levelProgress(-5)).toMatchObject({ level: 1, xpIntoLevel: 0 });
   expect(formatPlayTime(0)).toBe("—");
   expect(formatPlayTime(125 * 60_000)).toBe("2h 05m");
 });
@@ -101,8 +105,12 @@ it("shows the player header with level, XP, streak and rank", async () => {
   open();
   await loaded();
   const dialog = screen.getByRole("dialog", { name: "Jacob" });
-  expect(within(dialog).getByText("Level 4")).toBeInTheDocument();
-  expect(within(dialog).getByRole("progressbar", { name: "Progress to level 5" })).toHaveAttribute("aria-valuenow", "230");
+  expect(within(dialog).getByText(`Level ${levelFor(1730)}`)).toBeInTheDocument();
+  const progress = levelProgress(1730);
+  expect(within(dialog).getByRole("progressbar", { name: `Progress to level ${progress.level + 1}` })).toHaveAttribute(
+    "aria-valuenow",
+    String(progress.xpIntoLevel),
+  );
   expect(within(dialog).getByText("#5")).toBeInTheDocument();
   const chips = within(dialog).getByRole("list", { name: "Streak and rank" });
   expect(chips).toHaveTextContent("3 day streak");
@@ -114,7 +122,7 @@ it("shows the player header with level, XP, streak and rank", async () => {
 it("switches sections with number keys, arrow keys and clicks", async () => {
   open();
   await loaded();
-  expect(screen.getByText("Level 4")).toBeInTheDocument();
+  expect(screen.getByText(`Level ${levelFor(1730)}`)).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "2" });
   expect(tab("Statistics")).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tabpanel")).toHaveTextContent("Flags");
@@ -140,7 +148,7 @@ it("closes with Escape and gives focus back to the trigger", async () => {
   trigger.focus();
   const { onClose, unmount } = open();
   await loaded();
-  expect(screen.getByText("Level 4")).toBeInTheDocument();
+  expect(screen.getByText(`Level ${levelFor(1730)}`)).toBeInTheDocument();
   expect(tab("Overview")).toHaveFocus();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -168,7 +176,7 @@ it("asks before signing out and returns to the window on cancel", async () => {
   }
   render(<Harness />);
   await loaded();
-  expect(screen.getByText("Level 4")).toBeInTheDocument();
+  expect(screen.getByText(`Level ${levelFor(1730)}`)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   const confirm = screen.getByRole("alertdialog", { name: "Sign out of Atlas Arena?" });
   expect(within(confirm).getByRole("button", { name: "Cancel" })).toHaveFocus();

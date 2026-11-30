@@ -142,12 +142,13 @@ describe("authenticated dashboard loading", { timeout: 15_000 }, () => {
     render(<MemoryRouter initialEntries={["/profile"]}><App/></MemoryRouter>);
 
     expect(await screen.findByText("Your explorer profile")).toBeTruthy();
-    // The heading renders before the Statistics section's effects run, so wait for its loads to start.
-    // Route gate (profile and username status), profile load, then statistics: game stats, personal bests, achievements.
+    // The heading renders before the player card's effects run, so wait for its loads to start.
+    // Route gate (profile and username status), profile load, then the player card: daily streak and rank.
+    // Statistics and achievements have their own pages (/statistics, /achievements) and are not loaded here.
     const expected = [
       "arena_dashboard", "arena_username_confirmed",
       "arena_dashboard",
-      "arena_game_stats", "arena_personal_bests", "arena_achievements",
+      "arena_daily_status", "arena_leaderboard",
     ].sort();
     await waitFor(() => expect(rpcNames()).toEqual(expected));
     await rpcSettled();
@@ -166,13 +167,15 @@ describe("authenticated dashboard loading", { timeout: 15_000 }, () => {
 
     render(<MemoryRouter initialEntries={["/home"]}><App/></MemoryRouter>);
 
-    expect(await screen.findByText("Games", {}, lazyRoute)).toBeTruthy();
-    // Route gate (profile and username status), then one Home load of every game's progress and the Today cards.
+    expect(await screen.findByRole("heading", { name: "Games" }, lazyRoute)).toBeTruthy();
+    // Route gate (profile and username status), then one Home load of every game's progress, the Today cards,
+    // the Elimination catalog and the discovered places.
     const expected = [
       "arena_dashboard", "arena_username_confirmed",
       "arena_dashboard", "arena_flags_setup", "arena_capitals_setup", "arena_recall_setup",
       "arena_personal_bests", "arena_game_stats",
       "arena_daily_status", "arena_review_summary", "arena_achievements",
+      "arena_elim_catalog", "arena_discovered",
     ].sort();
     await waitFor(() => expect(rpcNames()).toEqual(expected));
     await rpcSettled();

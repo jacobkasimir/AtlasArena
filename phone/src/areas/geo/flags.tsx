@@ -847,6 +847,7 @@ function FlagsResults() {
         timeMs={result.elapsedMs}
         ranked={ranked}
         newBest={ranked && result.finalBadge === "new_best"}
+        xpEarned={result.xpGained ?? null}
       >
         <p className="ph-geo-eyebrow ph-geo-hero-setup">
           {directionName(result.direction)} · {regionLabel(result.region)}

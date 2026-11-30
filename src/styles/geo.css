@@ -1,0 +1,244 @@
+/*
+ * Flags + Capitals play and results screens (redesign package D). Plain CSS with the design tokens
+ * (src/ui/tokens.css) and theme colours (theme-tokens.css). Never styles .ui-* classes – those belong to src/ui/ui.css;
+ * components from src/ui get their own geo-* class names instead. Feedback colours (--fb-*) live in desktop-fixes.css.
+ * Every animation is gated by the OS setting and Settings → Reduce motion.
+ */
+
+.geo-page { display: grid; gap: var(--space-4); max-width: 760px; margin-inline: auto; }
+.geo-game { max-width: 1240px; margin-inline: auto; }
+.geo-abandon { color: rgb(var(--c-danger)); }
+
+/* ---------- Stage ---------- */
+.geo-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: clamp(1rem, 2.6vw, 2rem);
+  border: 1px solid rgb(var(--c-line) / .2);
+  border-radius: var(--r-xl);
+  background-color: rgb(var(--c-surface) / .92);
+  box-shadow: var(--e-2);
+  transition: border-color var(--dur-base) var(--ease-out);
+}
+.geo-stage[data-outcome="correct"] { border-color: rgb(var(--c-success) / .7); }
+.geo-stage[data-outcome="incorrect"], .geo-stage[data-outcome="skipped"] { border-color: rgb(var(--c-danger) / .6); }
+.geo-stage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  color: rgb(var(--c-muted));
+  font-size: var(--fs-small);
+  font-weight: 700;
+}
+.geo-survival-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: .15rem .6rem;
+  border: 1px solid rgb(var(--tone) / .55);
+  border-radius: var(--r-pill);
+  background: rgb(var(--tone) / .12);
+  color: rgb(var(--c-text));
+  font-size: var(--fs-micro);
+  font-weight: 800;
+}
+.geo-survival-end { font-weight: 700; }
+.geo-prompt {
+  margin: 0;
+  font-size: clamp(1.65rem, 3vw, 2.6rem);
+  font-weight: var(--fw-black);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+  text-wrap: balance;
+}
+.geo-prompt:focus { outline: none; }
+.geo-prompt:focus-visible { outline: 3px solid rgb(var(--c-focus)); outline-offset: 4px; border-radius: var(--r-sm); }
+.geo-question { font-size: var(--fs-h2); }
+.geo-target { display: grid; gap: var(--space-1); }
+.geo-target .eyebrow { margin: 0; }
+.geo-target-name { font-size: var(--fs-display); }
+
+/* ---------- Big flag stage (Flag → Country) ---------- */
+.geo-flag-stage {
+  display: grid;
+  place-items: center;
+  padding: clamp(.75rem, 2vw, 1.5rem);
+  border-radius: var(--r-lg);
+  background: rgb(var(--c-raised) / .55);
+  border: 1px solid rgb(var(--c-line) / .16);
+}
+.geo-flag-stage .flags-image.large {
+  width: min(100%, 820px);
+  height: clamp(220px, 34vw, 460px);
+  margin: 0;
+  filter: drop-shadow(0 10px 28px rgb(0 0 0 / .25));
+}
+.geo-access-note { margin: 0; font-size: var(--fs-small); }
+
+/* ---------- Country → Flag board ---------- */
+.geo-flag-board { position: relative; }
+.geo-flag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: var(--space-3);
+  padding: .2rem;
+}
+.answer.geo-flag-option {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 104px;
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  text-align: center;
+  background: rgb(var(--c-raised) / .7);
+}
+.geo-flag-option .keycap {
+  position: absolute;
+  top: .35rem;
+  left: .35rem;
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+  background: rgb(var(--c-surface) / .9);
+}
+.geo-flag-option .flags-image.small,
+.geo-flag-option .flags-image.small img { width: 88px; height: 58px; }
+.geo-flag-option > span:empty { display: none; }
+/* An answered tile also shows the country name and a state word: keep the flag clear of the number badge. */
+.answer.geo-flag-option:not([data-state="idle"]) { padding-top: calc(.35rem + 1.6rem + var(--space-1)); }
+.geo-flag-option.is-typed { border-color: rgb(var(--c-focus)); box-shadow: inset 0 0 0 2px rgb(var(--c-focus)); }
+.geo-flag-option.is-typed .keycap { border-color: rgb(var(--c-focus)); background: rgb(var(--c-focus)); color: rgb(var(--c-surface)); }
+/* Flags solved earlier in the round: tier colour by attempt (colour + the "Correct" word from AnswerCard). */
+.answer.geo-flag-option.is-solved { border-width: 2px; }
+.answer.geo-flag-option.is-solved.attempt-2 { border-color: var(--fb-second-try); }
+.answer.geo-flag-option.is-solved.attempt-3 { border-color: var(--fb-danger); }
+/* Flags never found earlier in the round: dimmed, still pickable (they are wrong for the current target). */
+.answer.geo-flag-option.is-unresolved { border-style: dashed; border-color: rgb(var(--c-danger) / .55); }
+.answer.geo-flag-option.is-unresolved .flags-image img { filter: saturate(.6); opacity: .8; }
+
+.geo-inline-flag { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); vertical-align: middle; }
+.geo-inline-flag .flags-image.small,
+.geo-inline-flag .flags-image.small img { width: 54px; height: 36px; min-height: 36px; }
+
+/* ---------- Typed answer row (Flag → Country, Capitals) ---------- */
+.geo-answer-form { display: grid; gap: var(--space-2); }
+.geo-answer-label { font-weight: 800; }
+.geo-answer-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-2); }
+.geo-answer-row > .flags-combobox,
+.geo-answer-row > .geo-answer-input { flex: 1 1 18rem; min-width: 0; }
+.geo-answer-input {
+  min-height: 3.25rem;
+  padding: .7rem 1rem;
+  border: 1px solid rgb(var(--c-line) / .45);
+  border-radius: var(--r-md);
+  background: rgb(var(--c-bg));
+  color: rgb(var(--c-text));
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+.geo-answer-input:focus-visible { outline: 3px solid rgb(var(--c-focus)); outline-offset: 2px; }
+.geo-answer-hint { margin: 0; font-size: var(--fs-small); }
+.geo-answer-row[data-fx="pop"] input { border-color: rgb(var(--c-success)); }
+.geo-answer-row[data-fx="shake"] input { border-color: rgb(var(--c-danger)); }
+.geo-hint-note { margin: 0; }
+.geo-hint-button { justify-self: start; }
+
+/* ---------- Feedback slot: reserved height, so feedback never moves the answer controls ---------- */
+.geo-feedback-slot { display: grid; align-content: start; gap: var(--space-2); min-height: 12rem; }
+.geo-feedback-slot-compact { min-height: 7.5rem; }
+.geo-notice { margin: 0; color: var(--fb-danger); font-weight: 720; }
+.geo-notice:empty { display: none; }
+.geo-slot-hint { margin: 0; align-self: center; }
+.geo-feedback { padding-block: var(--space-3); }
+.geo-feedback .geo-next { min-width: 12rem; justify-content: center; }
+.geo-feedback .geo-continue-hint { margin: 0; }
+@media (min-width: 900px) {
+  .geo-feedback-slot-compact .geo-feedback { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}
+.geo-accepted ul { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-1) 0 0; padding: 0; list-style: none; }
+.geo-accepted li {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: .2rem .6rem;
+  border: 1px solid rgb(var(--c-line) / .25);
+  border-radius: var(--r-pill);
+}
+.geo-accepted small { color: rgb(var(--c-muted)); }
+.geo-sources a { margin-right: var(--space-2); }
+
+/* ---------- Paused ---------- */
+.geo-paused { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-8) 0; }
+
+/* ---------- Sidebar ---------- */
+.geo-aside-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-card);
+  border: 1px solid rgb(var(--c-line) / .18);
+  border-radius: var(--r-lg);
+  background: rgb(var(--c-surface) / .92);
+}
+.geo-aside-title { margin: 0; font-size: var(--fs-h3); font-weight: var(--fw-black); }
+.geo-aside-subtitle { margin: 0 0 var(--space-1); font-size: var(--fs-small); font-weight: 800; }
+.geo-aside-stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin: 0; }
+.geo-aside-stats > div { padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); background: rgb(var(--c-raised) / .6); }
+.geo-aside-stats dt { color: rgb(var(--c-muted)); font-size: var(--fs-micro); font-weight: 700; }
+.geo-aside-stats dd { margin: 0; font-size: 1.2rem; font-weight: 850; }
+.geo-aside-note { margin: 0; font-size: var(--fs-small); }
+.geo-recent ol { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--fs-small); }
+.geo-recent li { display: flex; justify-content: space-between; gap: var(--space-2); }
+.geo-recent .outcome-correct { color: rgb(var(--c-success)); }
+.geo-recent .outcome-incorrect, .geo-recent .outcome-skipped { color: rgb(var(--c-danger)); }
+
+/* ---------- Results ---------- */
+.geo-results { max-width: 1040px; margin-inline: auto; }
+.geo-results-meta { display: grid; gap: var(--space-1); }
+.geo-results-meta p { margin: 0; }
+.geo-section-title { margin: 0 0 var(--space-2); font-size: var(--fs-h3); font-weight: var(--fw-black); }
+.geo-top-five { margin-top: var(--space-2); }
+.geo-top-five-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.geo-top-five-list li {
+  display: grid;
+  grid-template-columns: 3rem 1fr auto;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--r-sm);
+  background: rgb(var(--c-raised) / .55);
+}
+.geo-top-five-list li[data-current] { outline: 2px solid rgb(var(--tone) / .7); }
+
+/* ---------- Phones ---------- */
+@media (max-width: 640px) {
+  .geo-stage { border-radius: var(--r-lg); gap: var(--space-3); }
+  .geo-flag-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: var(--space-2); }
+  .answer.geo-flag-option { min-height: 88px; }
+  .geo-flag-option .flags-image.small,
+  .geo-flag-option .flags-image.small img { width: 72px; height: 48px; }
+  .geo-answer-row > button { flex: 1 1 auto; }
+  .geo-feedback .geo-next { width: 100%; min-width: 0; }
+  .geo-feedback-slot:not(.geo-feedback-slot-compact) { min-height: 10rem; }
+}
+
+/* ---------- Motion (pop on a right answer, shake on a miss); state is also shown by colour + text ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduce"]) .geo-answer-row[data-fx="pop"][data-fx-n="0"] input { animation: geo-pop-0 var(--dur-slow) var(--ease-spring); }
+  html:not([data-motion="reduce"]) .geo-answer-row[data-fx="pop"][data-fx-n="1"] input { animation: geo-pop-1 var(--dur-slow) var(--ease-spring); }
+  html:not([data-motion="reduce"]) .geo-answer-row[data-fx="shake"][data-fx-n="0"] input { animation: geo-shake-0 .34s ease; }
+  html:not([data-motion="reduce"]) .geo-answer-row[data-fx="shake"][data-fx-n="1"] input { animation: geo-shake-1 .34s ease; }
+  html:not([data-motion="reduce"]) .geo-feedback { animation: geo-rise var(--dur-base) var(--ease-out) both; }
+}
+/* Two identical keyframe sets: switching between them restarts the animation on every new answer. */
+@keyframes geo-pop-0 { 0% { transform: scale(1); } 50% { transform: scale(1.03); } 100% { transform: scale(1); } }
+@keyframes geo-pop-1 { 0% { transform: scale(1); } 50% { transform: scale(1.03); } 100% { transform: scale(1); } }
+@keyframes geo-shake-0 { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-7px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-3px); } }
+@keyframes geo-shake-1 { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-7px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-3px); } }
+@keyframes geo-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* style.css animates .answer.is-correct / .is-wrong under the OS setting only; also honour Settings → Reduce motion. */
+html[data-motion="reduce"] .geo-flag-option,
+html[data-motion="reduce"] .geo-stage { animation: none !important; transition: none !important; }

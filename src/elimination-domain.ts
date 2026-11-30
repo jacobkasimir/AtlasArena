@@ -2,6 +2,7 @@
 import type {
   EliminationCandidate,
   EliminationCandidates,
+  EliminationColour,
   EliminationDifficulty,
   EliminationHint,
   EliminationView,
@@ -199,4 +200,30 @@ export function eliminationHowItWorks(device: EliminationDevice): HowItWorksStep
         " clue that leaves a single place, and a round with a hint never counts as your personal best.",
     },
   ];
+}
+
+// ---------- Round feedback (display only – the server decides every answer) ----------
+
+/** Colours whose chain moved on between two views of the same round (for the reward animation). */
+export function rewardedChains(before: EliminationView, after: EliminationView): EliminationColour[] {
+  return after.groups
+    .filter((group) => group.solved > (before.groups.find((old) => old.colour === group.colour)?.solved ?? 0))
+    .map((group) => group.colour);
+}
+
+/** Colours whose whole chain was solved by the step from `before` to `after`. */
+export function completedChains(before: EliminationView, after: EliminationView): EliminationColour[] {
+  return after.groups
+    .filter((group) => {
+      const old = before.groups.find((item) => item.colour === group.colour);
+      return group.solved >= group.size && (!old || old.solved < old.size);
+    })
+    .map((group) => group.colour);
+}
+
+/** Why a finished round earned no XP (shown by XpEarned when the server returned 0). */
+export function eliminationNoXpReason(view: Pick<EliminationView, "hinted" | "solved">): string {
+  if (view.hinted) return "Hinted rounds earn no XP.";
+  if (view.solved === 0) return "Solve at least one clue to earn XP.";
+  return "Each puzzle pays XP only once, for the first round without hints.";
 }

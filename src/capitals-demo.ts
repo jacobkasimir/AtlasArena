@@ -1,6 +1,8 @@
 import countries from "./demo-countries.json";
 import { CapitalAcceptedAnswer, CapitalBest, CapitalCountry, CapitalDirection, CapitalEntry, CapitalPoolMode, CapitalSession, CapitalSetup, RoundOptions } from "./domain";
 import { classifyCapitalAnswer, isStrictCapitalBest, normalizeCapitalText } from "./capitals-domain";
+import { capitalsRoundXp } from "./progression";
+import { demoAwardXp } from "./xp-demo";
 
 type DemoCountry = { code: string; name: string; capital: string; region: string; difficulty: string; flag: string };
 const storageKey = "atlas-capitals-demo-v1";
@@ -28,6 +30,13 @@ function complete(store: Store, session: CapitalSession) {
   const prior = store.sessions.filter(item => item.id !== session.id && sameSetup(item)).sort((a, b) => b.score - a.score || (a.elapsedMs ?? 0) - (b.elapsedMs ?? 0))[0];
   session.finalBadge = session.sampleSize ? "unranked" : !prior ? "first_run" : isStrictCapitalBest(session.score, session.elapsedMs, { score: prior.score, elapsedMs: prior.elapsedMs ?? 0 }) ? "new_best" : "not_best";
   session.topFive = (session.sampleSize ? [session] : store.sessions.filter(sameSetup)).sort((a, b) => b.score - a.score || (a.elapsedMs ?? 0) - (b.elapsedMs ?? 0)).slice(0, 5).map(item => ({ score: item.score, elapsedMs: item.elapsedMs ?? 0, completedAt: item.completedAt ?? "" }));
+  // Survival: places never reached are not part of the result.
+  if (session.survival) session.entries = session.entries.filter(entry => entry.outcome !== "pending");
+  const award = demoAwardXp("capitals", session.id, `${session.direction}:${session.poolSignature}`, capitalsRoundXp({
+    ranked: !session.sampleSize, total: session.total, correct: session.entries.filter(entry => entry.outcome === "correct").length,
+  }));
+  session.xpGained = award?.xp ?? 0;
+  session.xpDetails = award ? { capitals: award } : {};
 }
 /** Ends a timed round whose time is up; open questions count as skipped. */
 function expire(store: Store, session: CapitalSession) {
@@ -75,6 +84,8 @@ export const capitalsDemo = {
     options: RoundOptions = { scope: "all", picks: [], size: null, limit: null }): Promise<CapitalSession> {
     const existing = read().sessions.find(item => item.id === requestId);
     if (existing) return publicSession(existing);
+    const survival = Boolean(options.survival);
+    if (survival && (options.size || options.limit)) throw new Error("Survival rounds play the whole set without a time limit.");
     const all = catalog();
     if (poolMode === "manual" && !selectedCodes.length) throw new Error("Select at least one catalog entry first.");
     const chosen = new Set(selectedCodes);
@@ -86,10 +97,10 @@ export const capitalsDemo = {
     const acceptedSnapshot = Object.fromEntries(ordered.map(entry => [entry.id, [{ name: entry.selectedCapital!, roles: [], primary: false }]]));
     const vocabulary = [...new Set(ordered.map(entry => direction === "country_to_capital" ? entry.selectedCapital! : entry.countryName).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(label => ({ id: normalizeCapitalAnswer(label), label }));
     const now = new Date().toISOString();
-    const poolSignature = sample ? `practice-${requestId}` : `${direction}:${options.scope}:${options.limit ?? "none"}:rules-1:${ordered.map(entry => `${entry.countryCode}:${normalizeCapitalAnswer(entry.selectedCapital ?? "")}`).sort().join("|")}`;
+    const poolSignature = sample ? `practice-${requestId}` : `${direction}:${options.scope}:${options.limit ?? "none"}:rules-1:${ordered.map(entry => `${entry.countryCode}:${normalizeCapitalAnswer(entry.selectedCapital ?? "")}`).sort().join("|")}${survival ? ":survival" : ""}`;
     const session: CapitalSession = { id: requestId, direction, poolMode, region, poolSignature, state: "active", createdAt: now, completedAt: null, serverNow: now, elapsedMs: 0, total: ordered.length, currentPosition: 1, answered: 0, score: 0, correct: 0, incorrect: 0, skipped: 0, current: ordered[0], entries: ordered, vocabulary, finalBadge: null, topFive: [], selectedCodes: poolMode === "manual" ? [...selectedCodes].sort() : [], rulesVersion: 1,
       scope: options.scope, sampleSize: sample, timeLimitSeconds: options.limit,
-      deadlineAt: options.limit ? new Date(Date.parse(now) + options.limit * 1000).toISOString() : null };
+      deadlineAt: options.limit ? new Date(Date.parse(now) + options.limit * 1000).toISOString() : null, survival };
     const store = read(); store.sessions.push(session); store.answers[session.id] = acceptedSnapshot; save(store); return publicSession(session);
   },
   async view(id: string): Promise<CapitalSession> { const store = read(), session = get(store, id); expire(store, session); return publicSession(session); },
@@ -124,7 +135,9 @@ export const capitalsDemo = {
     const store = read(), session = get(store, id);
     if (expire(store, session)) return { ...publicSession(session), timeUp: true };
     if (session.current?.outcome === "pending") throw new Error("Answer or skip the current question first.");
-    if (session.answered >= session.total) complete(store, session);
+    // Survival: the first miss ends the round.
+    const missed = session.current?.outcome === "incorrect" || session.current?.outcome === "skipped";
+    if (session.answered >= session.total || (session.survival && missed)) complete(store, session);
     else session.currentPosition++;
     save(store); return publicSession(session);
   },

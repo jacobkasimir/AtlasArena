@@ -40,10 +40,14 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "Capitals, Recall and Elimination",
     items: [
-      { keys: [["Enter"]], action: "Submit what you typed (Recall: accept a name right away)" },
-      { keys: [["Esc"]], action: "Clear what you typed" },
+      { keys: [["Enter"]], action: "Submit what you typed (Recall: accept a name that could still grow right away)" },
+      { keys: [["Esc"]], action: "Clear what you typed (Recall: also cancels a waiting name)" },
       { keys: [["Enter"], ["Space"]], action: "Capitals: next question after feedback (Space can be turned off)" },
       { keys: [["←"], ["→"], ["Home"], ["End"]], action: "Recall results: switch between the Missed and Found tabs" },
+      {
+        keys: [["←"], ["→"], ["Home"], ["End"]],
+        action: "Elimination lists after a round: move between the clue steps",
+      },
     ],
   },
   {

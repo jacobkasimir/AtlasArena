@@ -1,4 +1,5 @@
 import countryFlagCodes from "./country-flag-codes.json";
+import { levelFor, type XpDetails } from "./progression";
 
 export const modes = ["classic", "practice", "timed", "endless"] as const;
 export type Mode = typeof modes[number];
@@ -89,6 +90,9 @@ export type View = {
   stats: Stats;
   total: number;
   answered: number;
+  /** XP the server awarded for this round (quiz plus the daily bonus); 0 until the round is finished. */
+  xpGained?: number;
+  xpDetails?: XpDetails;
 };
 
 export type ResultView = View & {
@@ -175,7 +179,8 @@ export type Country = {
 };
 
 export const rank = (d: Difficulty) => difficulties.indexOf(d);
-export const level = (xp: number) => 1 + Math.floor(Math.max(0, xp) / 500);
+/** Player level for a total XP amount; the curve lives in progression.ts (same as private.level_for_xp). */
+export const level = (xp: number) => levelFor(xp);
 
 export function score(
   correct: boolean,
@@ -194,6 +199,10 @@ export function score(
     + Math.min(50, 10 * Math.max(0, newStreak - 1));
 }
 
+/**
+ * XP rules version 1 (20 + 10 per correct answer). Only used for demo rounds finished before the XP rules changed;
+ * new rounds use quizRoundXp() from progression.ts, like the server.
+ */
 export const eligibleXP = (mode: Mode, correct: number, answered: number) =>
   mode === "practice" || answered === 0 ? 0 : 20 + correct * 10;
 
@@ -276,11 +285,20 @@ export type FlagsDirection = "country_to_flag" | "flag_to_country";
 export type FlagsPoolTier = "easy" | "all" | "manual";
 export type SetupScope = "un" | "all";
 /** Extra round options shared by Flags, Capitals and Recall. */
-export type RoundOptions = { scope: SetupScope; picks: string[]; size: number | null; limit: number | null };
+export type RoundOptions = {
+  scope: SetupScope; picks: string[]; size: number | null; limit: number | null;
+  /** Flags and Capitals: the whole set, untimed, ending at the first miss (ranked separately). */
+  survival?: boolean;
+};
 /** Fields every timed or sampled Flags/Capitals round reports. */
 export type RoundExtras = {
   scope?: SetupScope; timeLimitSeconds?: number | null; deadlineAt?: string | null; sampleSize?: number | null;
   ranked?: boolean; timeUp?: boolean;
+  /** Survival round: ends at the first miss; places never reached are left out of `entries`. */
+  survival?: boolean;
+  /** XP the server awarded for this round (0 for practice samples and unfinished rounds). */
+  xpGained?: number;
+  xpDetails?: XpDetails;
 };
 export type FlagsOutcome = "pending" | "correct" | "incorrect" | "skipped";
 export type FlagsEntry = {
@@ -393,6 +411,8 @@ export type CapitalSession = RoundExtras & {
 export type DailyStatus = {
   day: string; available: boolean; sessionId: string | null; state: State | null; score: number | null; correct: number | null;
   rank: number | null; players: number; streak: { current: number; best: number };
+  /** Quiz XP and daily bonus of today's challenge (null until finished) and the bonus it pays when finished. */
+  xp?: { quiz: number | null; bonus: number | null; bonusIfCompleted: number };
   top: { rank: number; username: string; avatar: number; score: number; correct: number; isYou: boolean }[];
 };
 export type ReviewSummary = { open: number; byKind: Partial<Record<"quiz" | "flag" | "capital", number>>; activeId: string | null; cleared: number };
@@ -432,6 +452,9 @@ export type EliminationView = {
   hintLimit: number;
   /** Hints already paid for (1-based group and clue step); re-opening one of these is free. */
   hints: EliminationHintKey[];
+  /** XP the server awarded for this round (each puzzle pays once; hinted rounds earn none). */
+  xpGained?: number;
+  xpDetails?: XpDetails;
 };
 export type EliminationHintKey = { group: number; step: number };
 /** A place that fits clue 1 of a group; `depth` is the last clue step (1-based) it still fits. */

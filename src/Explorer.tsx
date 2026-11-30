@@ -1,10 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+// Explorer: a read-only browsing atlas. Search + list are the complete keyboard / screen-reader path; the world
+// map (lazy chunk, src/explorer/WorldMap.tsx) is a pointer enhancement. Not a game: no questions, no scoring,
+// no sessions (Map Challenge stays deferred).
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
 import type { ExplorerCountry } from "./domain";
 import alpha3CountryNames from "./alpha3-country-names.json";
+import { DISCOVERED_DEFINITION, discoveredByRegion, type Discovered } from "./discovered";
+import { EmptyState, ErrorState, LoadingState, ProgressBar } from "./ui";
+import { practiseLink } from "./explorer/practice";
+import "./styles/explorer.css";
+
+const WorldMap = lazy(() => import("./explorer/WorldMap"));
+const OVERLAY_QUERY = "(max-width: 1099px)";
 
 const PAGE_SIZE = 24;
 const PRACTICE_QUESTION_COUNT = 4;
@@ -72,9 +82,25 @@ function CountryFlag({ country, eager = false, priority = false, size = "card" }
   );
 }
 
-function CountryCard({ country, eagerFlag, onOpen }: { country: ExplorerCountry; eagerFlag: boolean; onOpen: () => void }) {
+function CountryCard({ country, eagerFlag, selected, discovered, onOpen, onHighlight }: {
+  country: ExplorerCountry;
+  eagerFlag: boolean;
+  selected: boolean;
+  discovered: boolean;
+  onOpen: () => void;
+  onHighlight: (code: string | null) => void;
+}) {
   return (
-    <button type="button" className="explorer-card" onClick={onOpen} aria-label={`${country.name} – show details`}>
+    <button
+      type="button"
+      className={`explorer-card country-card${selected ? " is-selected" : ""}${discovered ? " is-discovered" : ""}`}
+      onClick={onOpen}
+      onFocus={() => onHighlight(country.code)}
+      onBlur={() => onHighlight(null)}
+      onMouseEnter={() => onHighlight(country.code)}
+      onMouseLeave={() => onHighlight(null)}
+      aria-label={`${country.name} – show details${discovered ? " (discovered)" : ""}`}
+    >
       <CountryFlag country={country} eager={eagerFlag} priority={eagerFlag} />
       <span className="explorer-card-body">
         <span className="explorer-card-region">{displayText(country.region)}</span>
@@ -86,6 +112,11 @@ function CountryCard({ country, eagerFlag, onOpen }: { country: ExplorerCountry;
           )}
         </span>
       </span>
+      {discovered && (
+        <span className="explorer-card-discovered" aria-hidden="true">
+          <Icon name="check" size={12} /> Discovered
+        </span>
+      )}
       <span className="explorer-card-code" aria-hidden="true">{country.catalogKind === "non_iso" ? "—" : country.code}</span>
     </button>
   );
@@ -101,40 +132,90 @@ function Fact({ label, value, icon }: { label: string; value: string; icon: Icon
   );
 }
 
-function CountryDetail({ country, countriesByAlpha3, onClose, onOpen, onStep, position }: {
+/** Matches a media query; false where matchMedia is unavailable (tests, old browsers). */
+function useMediaQuery(query: string) {
+  const get = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+  const [matches, setMatches] = useState(get);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [query]);
+  return matches;
+}
+
+/** Keeps the list usable when the map chunk cannot be loaded (offline before it was cached). */
+class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <ErrorState
+          title="The map could not be loaded"
+          message="You can still find every place with the search and the list below. Reload the page to try again."
+        />
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function CountryDetail({ country, countriesByAlpha3, overlay, onMap, discovered, onClose, onOpen, onStep, position }: {
   country: ExplorerCountry;
   countriesByAlpha3: Map<string, ExplorerCountry>;
+  /** Narrow screens: the panel covers the page and behaves as a modal dialog. */
+  overlay: boolean;
+  /** null = map not loaded (yet); false = this place has no shape on the map. */
+  onMap: boolean | null;
+  discovered: boolean | null;
   onClose: () => void;
   onOpen: (code: string) => void;
   onStep: (delta: number) => void;
   position: { index: number; total: number };
 }) {
-  const dialogRef = useRef<HTMLElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const actions = useRef({ onClose, onStep });
-  actions.current = { onClose, onStep };
+  const panelRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const actions = useRef({ onClose, onStep, overlay });
+  actions.current = { onClose, onStep, overlay };
+
   useEffect(() => {
-    const onClose = () => actions.current.onClose();
-    const onStep = (delta: number) => actions.current.onStep(delta);
-    closeRef.current?.focus();
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      else if (event.key === "ArrowRight" && !(event.target instanceof HTMLInputElement)) onStep(1);
-      else if (event.key === "ArrowLeft" && !(event.target instanceof HTMLInputElement)) onStep(-1);
-      else if (event.key === "Tab") {
-        const focusable = dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]");
+      const { onClose, onStep, overlay } = actions.current;
+      const target = event.target instanceof Node ? event.target : null;
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      const inside = Boolean(target && panelRef.current?.contains(target)) || !target || target === document.body;
+      if (event.key === "Escape" && !typing) onClose();
+      else if (event.key === "ArrowRight" && !typing && (inside || overlay)) onStep(1);
+      else if (event.key === "ArrowLeft" && !typing && (inside || overlay)) onStep(-1);
+      else if (event.key === "Tab" && overlay) {
+        const focusable = panelRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]");
         if (!focusable?.length) return;
         const first = focusable[0], last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === titleRef.current)) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = previous; };
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
-  useEffect(() => { if (dialogRef.current) dialogRef.current.scrollTop = 0; }, [country.code]);
+
+  useEffect(() => {
+    if (!overlay) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [overlay]);
+
+  useEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+    titleRef.current?.focus({ preventScroll: !overlay });
+  }, [country.code]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const questionCount = country.practiceQuestionCount;
   const availabilityKnown = typeof questionCount === "number" && Number.isFinite(questionCount);
@@ -147,7 +228,6 @@ function CountryDetail({ country, countriesByAlpha3, onClose, onOpen, onStep, po
   const hasMembershipData = Boolean(country.memberships?.length);
   const memberships = (country.memberships ?? []).filter(item => item.member);
   const borders = country.borders;
-  const region = country.region ? encodeURIComponent(country.region) : "";
   const facts = [
     { icon: "capital" as const, label: "Capital", value: displayText(country.capital) },
     { icon: "users" as const, label: "Population", value: country.population != null && Number.isFinite(country.population) ? numberFormat.format(country.population) : "" },
@@ -162,89 +242,101 @@ function CountryDetail({ country, countriesByAlpha3, onClose, onOpen, onStep, po
   facts[4].value = currencies === "Not available" ? "" : currencies;
   const shownFacts = facts.filter((fact, index) => index === 0 || fact.value);
 
-  return (
-    <div className="explorer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <section ref={dialogRef} className="explorer-detail" role="dialog" aria-modal="true" aria-labelledby="explorer-detail-title">
-        <header className="explorer-detail-top">
-          <div className="explorer-detail-nav">
-            <button type="button" className="explorer-icon-button" aria-label="Previous place" disabled={position.index <= 0} onClick={() => onStep(-1)}>‹</button>
-            <span>{position.index + 1} / {position.total}</span>
-            <button type="button" className="explorer-icon-button" aria-label="Next place" disabled={position.index >= position.total - 1} onClick={() => onStep(1)}>›</button>
-          </div>
-          <button ref={closeRef} type="button" className="explorer-icon-button" aria-label="Close details" onClick={onClose}>×</button>
-        </header>
-
-        <div className="explorer-detail-hero">
-          <CountryFlag country={country} eager size="hero" />
-          <div className="min-w-0">
-            <p className="eyebrow">{displayText(country.region)}{country.catalogKind !== "non_iso" ? ` · ${country.code}${country.codeAlpha3 ? ` / ${country.codeAlpha3}` : ""}` : ""}</p>
-            <h2 id="explorer-detail-title" className="explorer-detail-name">{country.name}</h2>
-            {country.officialName && country.officialName !== country.name && <p className="muted">{country.officialName}</p>}
-            <div className="explorer-badges">
-              {isUnMember(country) && <span className="explorer-badge is-un">UN member</span>}
-              {nonIsoEntry && <span className="explorer-badge">No official ISO code</span>}
-              <span className="explorer-badge">Difficulty: {country.difficulty}</span>
-            </div>
-          </div>
+  const panel = (
+    <section
+      ref={panelRef}
+      className={`explorer-detail${overlay ? " is-overlay" : ""}`}
+      role={overlay ? "dialog" : "region"}
+      aria-modal={overlay ? true : undefined}
+      aria-labelledby="explorer-detail-title"
+    >
+      <header className="explorer-detail-top">
+        <div className="explorer-detail-nav">
+          <button type="button" className="explorer-icon-button" aria-label="Previous place" disabled={position.index <= 0} onClick={() => onStep(-1)}>‹</button>
+          <span className="num">{position.index + 1} / {position.total}</span>
+          <button type="button" className="explorer-icon-button" aria-label="Next place" disabled={position.index >= position.total - 1} onClick={() => onStep(1)}>›</button>
         </div>
+        <button type="button" className="explorer-icon-button" aria-label="Close details" onClick={onClose}>×</button>
+      </header>
 
-        <dl className="explorer-facts">
-          {shownFacts.map((fact) => <Fact key={fact.label} {...fact} />)}
-        </dl>
-
-        <section className="explorer-detail-section">
-          <h3>Neighbouring countries</h3>
-          {borders == null ? <p className="muted">Border data not available</p> : borders.length === 0 ? <p className="muted">No land borders</p> : (
-            <ul className="explorer-neighbors">
-              {borders.map((rawCode, index) => {
-                const code = rawCode.trim().toUpperCase();
-                const neighbor = countriesByAlpha3.get(code);
-                const knownName = alpha3CountryNames[code as keyof typeof alpha3CountryNames];
-                return (
-                  <li key={`${code}-${index}`}>
-                    {neighbor ? (
-                      <button type="button" className="explorer-neighbor" onClick={() => onOpen(neighbor.code)} aria-label={`Show ${neighbor.name} (${code})`}>
-                        <CountryFlag country={neighbor} /> {neighbor.name}
-                      </button>
-                    ) : <span className="explorer-neighbor is-static">{knownName ? `${knownName} (${rawCode})` : rawCode}</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        {translations.length > 0 && (
-          <section className="explorer-detail-section">
-            <h3>Names in other languages</h3>
-            <ul className="explorer-chip-list">
-              {translations.map(([language, name]) => <li key={language}><b>{language}</b> {name}</li>)}
-            </ul>
-          </section>
-        )}
-
-        {hasMembershipData && (
-          <section className="explorer-detail-section">
-            <h3>Memberships</h3>
-            {memberships.length ? (
-              <ul className="explorer-chip-list">{memberships.map(item => <li key={item.name}>{item.name.replaceAll("_", " ")}</li>)}</ul>
-            ) : <p className="muted">No memberships listed in source</p>}
-          </section>
-        )}
-
-        <section className="explorer-detail-section">
-          <h3>The flag</h3>
-          <p>{displayText(country.flag)}</p>
-          {country.topLevelDomains?.length ? <p className="muted text-sm mt-2">Internet domain: {country.topLevelDomains.join(", ")}</p> : null}
-          <div className="explorer-source-links">
-            {wikipediaUrl && <a href={wikipediaUrl} target="_blank" rel="noopener noreferrer">Wikipedia <span aria-hidden="true">↗</span></a>}
-            {googleMapsUrl && <a href={googleMapsUrl} target="_blank" rel="noopener noreferrer">Open in Google Maps <span aria-hidden="true">↗</span></a>}
+      <div className="explorer-detail-hero">
+        <CountryFlag country={country} eager size="hero" />
+        <div className="min-w-0">
+          <p className="eyebrow">{displayText(country.region)}{country.catalogKind !== "non_iso" ? ` · ${country.code}${country.codeAlpha3 ? ` / ${country.codeAlpha3}` : ""}` : ""}</p>
+          <h2 id="explorer-detail-title" ref={titleRef} tabIndex={-1} className="explorer-detail-name">{country.name}</h2>
+          {country.officialName && country.officialName !== country.name && <p className="muted">{country.officialName}</p>}
+          <div className="explorer-badges">
+            {discovered && <span className="explorer-badge is-discovered"><Icon name="check" size={12} /> Discovered</span>}
+            {isUnMember(country) && <span className="explorer-badge is-un">UN member</span>}
+            {nonIsoEntry && <span className="explorer-badge">No official ISO code</span>}
+            {onMap === false && <span className="explorer-badge is-offmap">Not on the map</span>}
+            <span className="explorer-badge">Difficulty: {country.difficulty}</span>
           </div>
-          <p className="muted text-xs mt-3">Catalog values and imported links have not been independently verified. Population and membership data may refer to different source dates.</p>
-          {nonIsoEntry && <p className="explorer-neutral-note">This entry uses an internal catalog identifier. Its inclusion does not express a position on sovereignty or international recognition.</p>}
-        </section>
+          {onMap === false && (
+            <p className="muted text-xs mt-2">This place is too small for the map data or is drawn as part of another country.</p>
+          )}
+        </div>
+      </div>
 
-        <footer className="explorer-detail-actions">
+      <dl className="explorer-facts">
+        {shownFacts.map((fact) => <Fact key={fact.label} {...fact} />)}
+      </dl>
+
+      <section className="explorer-detail-section">
+        <h3>Neighbouring countries</h3>
+        {borders == null ? <p className="muted">Border data not available</p> : borders.length === 0 ? <p className="muted">No land borders</p> : (
+          <ul className="explorer-neighbors">
+            {borders.map((rawCode, index) => {
+              const code = rawCode.trim().toUpperCase();
+              const neighbor = countriesByAlpha3.get(code);
+              const knownName = alpha3CountryNames[code as keyof typeof alpha3CountryNames];
+              return (
+                <li key={`${code}-${index}`}>
+                  {neighbor ? (
+                    <button type="button" className="explorer-neighbor" onClick={() => onOpen(neighbor.code)} aria-label={`Show ${neighbor.name} (${code})`}>
+                      <CountryFlag country={neighbor} /> {neighbor.name}
+                    </button>
+                  ) : <span className="explorer-neighbor is-static">{knownName ? `${knownName} (${rawCode})` : rawCode}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {translations.length > 0 && (
+        <section className="explorer-detail-section">
+          <h3>Names in other languages</h3>
+          <ul className="explorer-chip-list">
+            {translations.map(([language, name]) => <li key={language}><b>{language}</b> {name}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {hasMembershipData && (
+        <section className="explorer-detail-section">
+          <h3>Memberships</h3>
+          {memberships.length ? (
+            <ul className="explorer-chip-list">{memberships.map(item => <li key={item.name}>{item.name.replaceAll("_", " ")}</li>)}</ul>
+          ) : <p className="muted">No memberships listed in source</p>}
+        </section>
+      )}
+
+      <section className="explorer-detail-section">
+        <h3>The flag</h3>
+        <p>{displayText(country.flag)}</p>
+        {country.topLevelDomains?.length ? <p className="muted text-sm mt-2">Internet domain: {country.topLevelDomains.join(", ")}</p> : null}
+        <div className="explorer-source-links">
+          {wikipediaUrl && <a href={wikipediaUrl} target="_blank" rel="noopener noreferrer">Wikipedia <span aria-hidden="true">↗</span></a>}
+          {googleMapsUrl && <a href={googleMapsUrl} target="_blank" rel="noopener noreferrer">Open in Google Maps <span aria-hidden="true">↗</span></a>}
+        </div>
+        <p className="muted text-xs mt-3">Catalog values and imported links have not been independently verified. Population and membership data may refer to different source dates.</p>
+        {nonIsoEntry && <p className="explorer-neutral-note">This entry uses an internal catalog identifier. Its inclusion does not express a position on sovereignty or international recognition.</p>}
+      </section>
+
+      <footer className="explorer-detail-actions">
+        <h3 className="explorer-actions-title">Practise</h3>
+        <div className="explorer-action-row">
           {canPractice ? (
             <Link className="primary" to={`/quiz?${practiceParams.toString()}`}>Practice this place <span aria-hidden="true">→</span></Link>
           ) : (
@@ -252,13 +344,94 @@ function CountryDetail({ country, countriesByAlpha3, onClose, onOpen, onStep, po
               {availabilityKnown ? `Practice needs ${PRACTICE_QUESTION_COUNT} published questions at this difficulty; ${questionCount} available.` : "Practice availability is not available."}
             </p>
           )}
-          {country.region && <>
-            <Link className="secondary" to={`/flags?mode=flag_to_country&region=${region}`}>Flags of {country.region}</Link>
-            <Link className="secondary" to={`/capitals?mode=country_to_capital&region=${region}`}>Capitals of {country.region}</Link>
+          {!nonIsoEntry && <>
+            <Link className="secondary" to={practiseLink("flags", { place: country.code })}>Flag of {country.name}</Link>
+            <Link className="secondary" to={practiseLink("capitals", { place: country.code })}>Capital of {country.name}</Link>
           </>}
-        </footer>
-      </section>
+        </div>
+        {country.region && (
+          <div className="explorer-action-row">
+            <Link className="secondary" to={practiseLink("flags", { region: country.region })}>Flags of {country.region}</Link>
+            <Link className="secondary" to={practiseLink("capitals", { region: country.region })}>Capitals of {country.region}</Link>
+          </div>
+        )}
+      </footer>
+    </section>
+  );
+
+  if (!overlay) return panel;
+  return (
+    <div className="explorer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      {panel}
     </div>
+  );
+}
+
+function DiscoveryPanel({ countries, discovered, region, notOnMap }: {
+  countries: ExplorerCountry[];
+  discovered: Discovered | null;
+  region: string;
+  notOnMap: number | null;
+}) {
+  const known = useMemo(() => new Set(discovered?.codes ?? []), [discovered]);
+  const tally = useMemo(() => discoveredByRegion(known, countries), [known, countries]);
+  const rows = [...tally].sort((a, b) => collator.compare(a[0], b[0]));
+  const total = countries.filter(country => known.has(country.code)).length;
+  return (
+    <section className="explorer-discovery card" aria-labelledby="explorer-discovery-title">
+      <p className="eyebrow">YOUR ATLAS</p>
+      <h2 id="explorer-discovery-title" className="explorer-discovery-title">
+        {region === "all" ? "Pick a place to explore" : region}
+      </h2>
+      <p className="muted text-sm mt-1">Select a place on the map or in the list to see its flag, capital, neighbours and more.</p>
+
+      {discovered && (
+        <>
+          <p className="explorer-discovery-total mt-4">
+            <strong className="num">{total}</strong> of <span className="num">{countries.length}</span> places discovered
+          </p>
+          <ul className="explorer-discovery-list" aria-label="Discovered places by region">
+            {rows.map(([name, row]) => (
+              <li key={name} className={region === name ? "is-current" : undefined}>
+                <ProgressBar
+                  value={row.discovered}
+                  max={row.total}
+                  label={name}
+                  valueText={`${row.discovered} of ${row.total} discovered`}
+                  size="sm"
+                  variant={region === name ? "tone" : "brand"}
+                />
+              </li>
+            ))}
+          </ul>
+          <p className="muted text-xs mt-3">{DISCOVERED_DEFINITION}</p>
+        </>
+      )}
+
+      {region !== "all" && (
+        <div className="explorer-discovery-actions">
+          <h3 className="explorer-actions-title">Practise this region</h3>
+          <Link className="secondary" to={practiseLink("flags", { region })}>Flags of {region}</Link>
+          <Link className="secondary" to={practiseLink("capitals", { region })}>Capitals of {region}</Link>
+        </div>
+      )}
+      {notOnMap != null && notOnMap > 0 && (
+        <p className="muted text-xs mt-3">{notOnMap} {notOnMap === 1 ? "place is" : "places are"} not on the map – find them in the list.</p>
+      )}
+    </section>
+  );
+}
+
+function MapLegend({ discovered, region }: { discovered: boolean; region: string }) {
+  return (
+    <ul className="explorer-map-legend" aria-label="Map legend">
+      {discovered && <li><span className="explorer-swatch is-discovered" aria-hidden="true" /> Discovered</li>}
+      <li><span className="explorer-swatch is-place" aria-hidden="true" /> {discovered ? "Not discovered yet" : "Place in the atlas"}</li>
+      <li><span className="explorer-swatch is-selected" aria-hidden="true" /> Selected</li>
+      <li><span className="explorer-swatch is-neighbour" aria-hidden="true" /> Neighbour</li>
+      {region !== "all" && <li><span className="explorer-swatch is-dimmed" aria-hidden="true" /> Other regions</li>}
+      <li><span className="explorer-swatch is-dot" aria-hidden="true" /> Small place</li>
+    </ul>
   );
 }
 
@@ -293,10 +466,25 @@ export default function Explorer() {
   const [region, setRegion] = useState("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("name");
   const [page, setPage] = useState(1);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [onMapCodes, setOnMapCodes] = useState<Set<string> | null>(null);
+  const [discovered, setDiscovered] = useState<Discovered | null>(null);
+  const overlay = useMediaQuery(OVERLAY_QUERY);
   const topPaginationRef = useRef<HTMLElement | null>(null);
   const bottomPaginationRef = useRef<HTMLElement | null>(null);
   const lastQueryParam = useRef(queryParam);
   const returnFocus = useRef<HTMLElement | null>(null);
+
+  // Discovered places (server / demo). Hidden when unavailable, e.g. signed out or offline.
+  useEffect(() => {
+    let alive = true;
+    if (typeof api.discovered !== "function") return;
+    api.discovered().then(
+      value => { if (alive && value && Array.isArray(value.codes)) setDiscovered(value); },
+      () => { if (alive) setDiscovered(null); },
+    );
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     if (queryParam === lastQueryParam.current) return;
@@ -320,6 +508,9 @@ export default function Explorer() {
     for (const country of data ?? []) if (country.region) counts.set(country.region, (counts.get(country.region) ?? 0) + 1);
     return [...counts].sort((a, b) => collator.compare(a[0], b[0]));
   }, [data]);
+
+  const discoveredCodes = useMemo(() => (discovered ? new Set(discovered.codes) : null), [discovered]);
+  const regionTally = useMemo(() => discoveredByRegion(discoveredCodes ?? [], data ?? []), [discoveredCodes, data]);
 
   const filtered = useMemo(() => {
     const query = normalize(search);
@@ -352,6 +543,11 @@ export default function Explorer() {
   const opened = openCode ? (data ?? []).find(country => country.code === openCode) : undefined;
   const openedIndex = opened ? filtered.indexOf(opened) : -1;
   const unMembers = (data ?? []).filter(isUnMember).length;
+  const neighbours = useMemo(() => (opened?.borders ?? [])
+    .map(code => countriesByAlpha3.get(code.trim().toUpperCase())?.code)
+    .filter((code): code is string => Boolean(code)), [opened, countriesByAlpha3]);
+  const notOnMap = onMapCodes && data ? data.filter(country => !onMapCodes.has(country.code)).length : null;
+  const handleMapReady = useCallback((codes: Set<string>) => setOnMapCodes(codes), []);
 
   function open(code: string | null) {
     const next = new URLSearchParams(searchParams);
@@ -362,6 +558,12 @@ export default function Explorer() {
     setSearchParams(next, { replace: Boolean(openCode && code) });
     if (!code) window.setTimeout(() => returnFocus.current?.focus(), 0);
   }
+  // Selecting on the map also moves the list to the page that holds the place (when it is in the list).
+  function selectFromMap(code: string) {
+    const index = filtered.findIndex(country => country.code === code);
+    if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1);
+    open(code);
+  }
   function step(delta: number) {
     if (openedIndex < 0) return;
     const target = filtered[openedIndex + delta];
@@ -370,6 +572,7 @@ export default function Explorer() {
     const targetPage = Math.floor((openedIndex + delta) / PAGE_SIZE) + 1;
     if (targetPage !== currentPage) setPage(targetPage);
   }
+  function chooseRegion(name: string) { setRegion(name); setPage(1); }
   function clearFilters() { setSearch(""); setRegion("all"); setPage(1); }
   function changePage(nextPage: number, position: "top" | "bottom") {
     setPage(Math.max(1, Math.min(nextPage, pageCount)));
@@ -380,19 +583,22 @@ export default function Explorer() {
     });
   }
 
-  if (!data) return error ? <ErrorBox message={error} retry={reload} /> : <Loading />;
+  if (!data) return error ? <ErrorBox message={error} retry={reload} /> : <Loading label="Loading the atlas…" />;
 
-  return <div className="explorer-shell">
+  const totalDiscovered = discoveredCodes ? data.filter(country => discoveredCodes.has(country.code)).length : 0;
+
+  return <div className="explorer-shell tone-explorer">
     <header className="explorer-hero">
       <div>
         <p className="eyebrow">WORLD EXPLORER</p>
         <h1 tabIndex={-1} className="heading mt-2">Every place has a story.</h1>
-        <p className="muted mt-3">Browse every country and territory in the atlas – flags, capitals, languages, neighbours and more. Open a place to learn about it, then practise it in the games.</p>
+        <p className="muted mt-3">Browse every country and territory in the atlas – on the map or in the list. Open a place to learn about its flag, capital and neighbours, then practise it in the games.</p>
       </div>
       <dl className="explorer-stats">
-        <div><dt>Places</dt><dd>{data.length}</dd></div>
-        <div><dt>Regions</dt><dd>{regions.length}</dd></div>
-        {unMembers > 0 && <div><dt>UN members</dt><dd>{unMembers}</dd></div>}
+        <div><dt>Places</dt><dd className="num">{data.length}</dd></div>
+        <div><dt>Regions</dt><dd className="num">{regions.length}</dd></div>
+        {unMembers > 0 && <div><dt>UN members</dt><dd className="num">{unMembers}</dd></div>}
+        {discoveredCodes && <div><dt>Discovered</dt><dd className="num">{totalDiscovered}</dd></div>}
       </dl>
     </header>
 
@@ -412,34 +618,101 @@ export default function Explorer() {
         </div>
       </div>
       <div className="chips mt-4" role="group" aria-label="Region">
-        <button type="button" className="chip" aria-pressed={region === "all"} onClick={() => { setRegion("all"); setPage(1); }}>
+        <button type="button" className="chip" aria-pressed={region === "all"} onClick={() => chooseRegion("all")}>
           All regions <span>{data.length}</span>
         </button>
-        {regions.map(([name, count]) => (
-          <button key={name} type="button" className="chip" aria-pressed={region === name} onClick={() => { setRegion(name); setPage(1); }}>
-            {name} <span>{count}</span>
-          </button>
-        ))}
+        {regions.map(([name, count]) => {
+          const row = regionTally.get(name);
+          return (
+            <button key={name} type="button" className="chip" aria-pressed={region === name} onClick={() => chooseRegion(name)}
+              aria-label={discoveredCodes && row ? `${name}, ${row.discovered} of ${count} discovered` : `${name}, ${count} places`}>
+              {name} <span>{discoveredCodes && row ? `${row.discovered}/${count}` : count}</span>
+            </button>
+          );
+        })}
       </div>
     </section>
 
-    <div className="explorer-meta">
-      <p className="muted" role="status">{filtered.length === 0 ? `0 of ${data.length} places` : `Showing ${offset + 1}–${offset + visible.length} of ${filtered.length} places`}</p>
-      {hasFilters && <button type="button" className="text-button" onClick={clearFilters}>Clear filters</button>}
+    <div className={`explorer-layout${opened ? " has-detail" : ""}`}>
+      <section className="explorer-map-section card" aria-labelledby="explorer-map-title">
+        <div className="explorer-map-head">
+          <h2 id="explorer-map-title" className="explorer-section-title">World map</h2>
+          <MapLegend discovered={Boolean(discoveredCodes)} region={region} />
+        </div>
+        <MapBoundary>
+          <Suspense fallback={<LoadingState label="Loading the map…" compact />}>
+            <WorldMap
+              places={data}
+              selected={opened?.code ?? null}
+              highlighted={highlighted}
+              region={region}
+              discovered={discoveredCodes}
+              neighbours={neighbours}
+              onSelect={selectFromMap}
+              onReady={handleMapReady}
+            />
+          </Suspense>
+        </MapBoundary>
+        <p className="explorer-map-caption">
+          Borders simplified. Map data: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener noreferrer">Natural Earth</a> (public domain).
+          Borders do not imply any political position. Drag to pan, use the wheel or the buttons to zoom.
+        </p>
+      </section>
+
+      <aside className="explorer-aside" aria-label="Place details">
+        {opened ? (
+          <CountryDetail
+            country={opened}
+            countriesByAlpha3={countriesByAlpha3}
+            overlay={overlay}
+            onMap={onMapCodes ? onMapCodes.has(opened.code) : null}
+            discovered={discoveredCodes ? discoveredCodes.has(opened.code) : null}
+            onClose={() => open(null)}
+            onOpen={code => open(code)}
+            onStep={step}
+            position={openedIndex < 0 ? { index: 0, total: 1 } : { index: openedIndex, total: filtered.length }}
+          />
+        ) : (
+          <DiscoveryPanel countries={data} discovered={discovered} region={region} notOnMap={notOnMap} />
+        )}
+      </aside>
+
+      <section className="explorer-list" aria-labelledby="explorer-list-title">
+        <h2 id="explorer-list-title" className="sr-only">Places</h2>
+        <div className="explorer-meta">
+          <p className="muted" role="status">{filtered.length === 0 ? `0 of ${data.length} places` : `Showing ${offset + 1}–${offset + visible.length} of ${filtered.length} places`}</p>
+          {hasFilters && <button type="button" className="text-button" onClick={clearFilters}>Clear filters</button>}
+        </div>
+
+        {pageCount > 1 && <ExplorerPagination currentPage={currentPage} pageCount={pageCount} onPage={next => changePage(next, "top")} position="top" navRef={node => { topPaginationRef.current = node; }} />}
+
+        {!filtered.length && (
+          <EmptyState
+            icon="search"
+            title={data.length ? "No places match those filters" : "The catalog is empty"}
+            action={hasFilters ? <button type="button" className="secondary" onClick={clearFilters}>Show all places</button> : undefined}
+          >
+            {data.length ? "Try another name or choose a different region." : "No catalog entries were returned by the backend."}
+          </EmptyState>
+        )}
+
+        <div className="explorer-grid">
+          {visible.map((country, index) => (
+            <CountryCard
+              key={country.code}
+              country={country}
+              eagerFlag={index === 0}
+              selected={country.code === opened?.code}
+              discovered={Boolean(discoveredCodes?.has(country.code))}
+              onOpen={() => open(country.code)}
+              onHighlight={setHighlighted}
+            />
+          ))}
+        </div>
+
+        {pageCount > 1 && <ExplorerPagination currentPage={currentPage} pageCount={pageCount} onPage={next => changePage(next, "bottom")} position="bottom" navRef={node => { bottomPaginationRef.current = node; }} />}
+        <p className="muted text-xs mt-8">Catalog entries can be explored without published quiz questions. Practice is offered only when enough matching questions are available.</p>
+      </section>
     </div>
-
-    {pageCount > 1 && <ExplorerPagination currentPage={currentPage} pageCount={pageCount} onPage={next => changePage(next, "top")} position="top" navRef={node => { topPaginationRef.current = node; }} />}
-
-    {!filtered.length && <div className="empty-state"><span className="empty-icon" aria-hidden="true">⌕</span><h2 className="text-lg font-bold mt-3">{data.length ? "No places match those filters" : "The catalog is empty"}</h2><p className="muted mt-2">{data.length ? "Try another name or choose a different region." : "No catalog entries were returned by the backend."}</p>{hasFilters && <button type="button" className="secondary mt-4" onClick={clearFilters}>Show all places</button>}</div>}
-
-    <div className="explorer-grid">
-      {visible.map((country, index) => <CountryCard key={country.code} country={country} eagerFlag={index === 0} onOpen={() => open(country.code)} />)}
-    </div>
-
-    {pageCount > 1 && <ExplorerPagination currentPage={currentPage} pageCount={pageCount} onPage={next => changePage(next, "bottom")} position="bottom" navRef={node => { bottomPaginationRef.current = node; }} />}
-    <p className="muted text-xs mt-8">Catalog entries can be explored without published quiz questions. Practice is offered only when enough matching questions are available.</p>
-
-    {opened && <CountryDetail country={opened} countriesByAlpha3={countriesByAlpha3} onClose={() => open(null)} onOpen={code => open(code)}
-      onStep={step} position={openedIndex < 0 ? { index: 0, total: 1 } : { index: openedIndex, total: filtered.length }} />}
   </div>;
 }

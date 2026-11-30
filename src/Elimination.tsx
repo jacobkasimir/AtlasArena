@@ -1,5 +1,5 @@
 // Category Elimination: name places that fit a growing chain of clues until one place is left in each colour group.
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { DEMO_UNAVAILABLE, api, isDemo } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
@@ -17,16 +17,22 @@ import { CandidatesSheet } from "./EliminationCandidates";
 import {
   ELIMINATION_DIFFICULTIES,
   HintAvailability,
+  completedChains,
+  eliminationNoXpReason,
+  rewardedChains,
   eliminationDifficultyLabel,
   eliminationHowItWorks,
   hintAvailability,
   hintErrorText,
 } from "./elimination-domain";
-import { TimeLeft, formatClock, useTimeLeft } from "./game-setup";
+import { formatClock, useTimeLeft } from "./game-setup";
 import { Icon, IconTile } from "./icons";
-import { usePrefs, useLeaveGuard } from "./prefs";
+import { CALM_ROUND_MS, haptic, usePrefs, useLeaveGuard } from "./prefs";
 import { Meter } from "./setup-ui";
+import { XpEarned } from "./XpEarned";
 import { cue } from "./sound";
+import { GameShell, ResultsScreen } from "./ui";
+import "./styles/typing.css";
 
 const requestId = () => crypto.randomUUID();
 const colourNames = { green: "Green", orange: "Orange", blue: "Blue", purple: "Purple" } as const;
@@ -185,9 +191,12 @@ function GroupCard({
   done,
   hint,
   onShowCandidates,
+  rewarded = false,
 }: {
   group: EliminationGroup;
   done: boolean;
+  /** The group just moved on: play the short reward animation once. */
+  rewarded?: boolean;
   /** Only passed while the round is active: the group's hint button. */
   hint?: GroupHint;
   /** Only passed once the round is over: opens the full list for a 1-based clue step. */
@@ -196,11 +205,18 @@ function GroupCard({
   const complete = group.solved >= group.size;
   const hidden = Math.max(0, group.size - group.steps.length);
   return (
-    <section className={`elim-group colour-${group.colour}${complete ? " is-complete" : ""}`} aria-label={`${colourNames[group.colour]} group`}>
+    <section
+      className={`elim-group typing-group colour-${group.colour}${complete ? " is-complete" : ""}${rewarded ? " is-rewarded" : ""}`}
+      aria-label={`${colourNames[group.colour]} group`}
+    >
       <header>
         <strong>{colourNames[group.colour]}</strong>
-        <span>{group.solved}/{group.size}</span>
+        <span className="num" aria-label={`${group.solved} of ${group.size} solved`}>{group.solved}/{group.size}</span>
+        {complete && <span className="typing-group-done"><Icon name="checkCircle" size={14} /> Chain solved</span>}
       </header>
+      <span className="typing-group-meter" aria-hidden="true">
+        <span style={{ width: `${group.size ? Math.round((group.solved / group.size) * 100) : 0}%` }} />
+      </span>
       <ol>
         {group.steps.map((step, index) => {
           const current = !done && !step.answer && index === group.solved;
@@ -267,6 +283,10 @@ function Play() {
   const [feedback, setFeedback] = useState<{ tone: string; text: string } | null>(null);
   const [error, setError] = useState("");
   const [confirmGiveUp, setConfirmGiveUp] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [shaking, setShaking] = useState(false);
+  // Colours whose chain just moved on (reward animation), keyed so a second advance replays it.
+  const [rewarded, setRewarded] = useState<{ colours: string[]; key: number }>({ colours: [], key: 0 });
   // Open candidate sheet: 1-based group and clue step. Lists are fetched once per group and kept.
   const [sheet, setSheet] = useState<{ group: number; step: number } | null>(null);
   const candidateCache = useRef(new Map<number, Promise<EliminationCandidates>>());
@@ -300,6 +320,17 @@ function Play() {
     if (confirmGiveUp) keepPlayingRef.current?.focus();
   }, [confirmGiveUp]);
 
+  // The round ended on this page (solved, given up or time up): the results heading takes the focus.
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (!current) return;
+    if (current.state === "active") wasActive.current = true;
+    else if (wasActive.current) {
+      wasActive.current = false;
+      window.setTimeout(() => document.getElementById("ui-results-title")?.focus(), 0);
+    }
+  }, [current?.state]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     const typed = text.trim();
@@ -307,11 +338,17 @@ function Play() {
     setBusy(true); setError("");
     try {
       const guess = await api.elimGuess(current.id, typed);
+      const moved = rewardedChains(current, guess.view);
+      const solvedNow = completedChains(current, guess.view).map((colour) => colourNames[colour]);
       setView(guess.view);
-      setFeedback(feedbackText(guess, typed));
-      if (guess.view.state !== "active") cue("complete");
-      else if (guess.result === "advanced") cue("correct");
-      else if (guess.result === "no_match" || guess.result === "unknown") cue("wrong");
+      const text = feedbackText(guess, typed);
+      setFeedback(text && solvedNow.length
+        ? { ...text, text: `${text.text} ${solvedNow.join(" and ")} chain solved!` }
+        : text);
+      if (moved.length) setRewarded((last) => ({ colours: moved, key: last.key + 1 }));
+      if (guess.view.state !== "active") { cue("complete"); haptic("complete"); }
+      else if (guess.result === "advanced") { cue("correct"); haptic("correct"); }
+      else if (guess.result === "no_match" || guess.result === "unknown") { cue("wrong"); haptic("wrong"); setShaking(true); }
       if (guess.result === "advanced" || guess.result === "no_match") setText("");
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); inputRef.current?.focus(); }
@@ -378,65 +415,24 @@ function Play() {
 
   if (initial.error) return <div className="mode-shell"><ErrorBox message={initial.error} retry={initial.reload} /><Link className="text-link mt-4" to="/elimination">← All puzzles</Link></div>;
   if (!current) return <Loading />;
-  const label = `${eliminationDifficultyLabel(current.difficulty)} #${current.number}`;
-
-  return (
-    <div className="elim-shell">
-      <header className="elim-top">
-        <div>
-          <p className="eyebrow">Elimination · {label}</p>
-          <h1 className="text-2xl font-black mt-1" tabIndex={-1}>{done ? resultTitle(current) : "Name places that fit every clue"}</h1>
-          <p className="muted text-sm mt-1">
-            {current.pool === "un" ? "UN member states only" : "Countries and territories"} · English, German or French
-            {current.hinted && <span className="elim-hinted-badge" title="This round doesn't count for personal bests">Hinted</span>}
-          </p>
-        </div>
-        <div className="elim-status">
-          <div className="elim-progress">
-            <strong>{current.solved}</strong><span>/ {current.total}</span>
-            <Meter done={current.solved} total={current.total} label={`${current.solved} of ${current.total} answers`} />
-          </div>
-          {!done && left !== null && <TimeLeft ms={left} />}
-        </div>
-      </header>
-
-      {!done ? (
-        <form className="elim-input" onSubmit={(event) => void submit(event)}>
-          <label htmlFor="elim-guess" className="sr-only">Name a country or territory</label>
-          <input id="elim-guess" ref={inputRef} autoFocus autoComplete="off" autoCapitalize="words" spellCheck={false}
-            placeholder="Type a country and press Enter" value={text} maxLength={80} onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape" && text) { event.preventDefault(); setText(""); } }} />
-          <button className="primary" disabled={busy || !text.trim()}>{busy ? "…" : "Enter"}</button>
-        </form>
-      ) : (
-        <ResultBanner view={current} onAgain={() => navigate("/elimination")} />
-      )}
-      <p className={`elim-feedback ${feedback?.tone === "ok" ? "is-ok" : feedback ? "is-bad" : ""}`} role="status" aria-live="polite">
-        {!done && feedback ? feedback.text : ""}
-      </p>
-      {error && <p className="error" role="alert">{error}</p>}
-
-      {done && (
-        <p className="elim-cands-hint">
-          <Icon name="search" size={16} /> Select a number beside a clue to see every place that fit.
-        </p>
-      )}
-      <div className="elim-groups">
-        {current.groups.map((group, index) => (
-          <GroupCard
-            key={group.colour}
-            group={group}
-            done={done}
-            onShowCandidates={done ? (step) => setSheet({ group: index + 1, step }) : undefined}
-            hint={done ? undefined : {
-              availability: hintAvailability(current, index),
-              left: current.hintsLeft,
-              busy,
-              onHint: () => askHint(index),
-            }}
-          />
-        ))}
-      </div>
+  const poolText = current.pool === "un" ? "UN member states only" : "Countries and territories";
+  const groupCards = current.groups.map((group, index) => (
+    <GroupCard
+      key={done ? group.colour : `${group.colour}-${rewarded.colours.includes(group.colour) ? rewarded.key : 0}`}
+      group={group}
+      done={done}
+      rewarded={!done && rewarded.colours.includes(group.colour)}
+      onShowCandidates={done ? (step) => setSheet({ group: index + 1, step }) : undefined}
+      hint={done ? undefined : {
+        availability: hintAvailability(current, index),
+        left: current.hintsLeft,
+        busy,
+        onHint: () => askHint(index),
+      }}
+    />
+  ));
+  const sheets = (
+    <>
       {hintAsk !== null && current.groups[hintAsk - 1] && (
         <ConfirmDialog
           id="elim-hint-confirm"
@@ -472,10 +468,58 @@ function Play() {
           onClose={() => setSheet(null)}
         />
       )}
+    </>
+  );
 
-      {!done && (
+  if (done) {
+    return (
+      <>
+        <Results view={current} groups={groupCards} error={error} />
+        {sheets}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <GameShell
+        game="elimination"
+        className="typing-shell elim-play"
+        mode={`Puzzle #${current.number}`}
+        difficulty={eliminationDifficultyLabel(current.difficulty)}
+        progress={{ done: current.solved, total: current.total, label: "Answers found" }}
+        score={current.guesses}
+        scoreLabel="Guesses"
+        timer={left !== null ? {
+          msLeft: left, totalMs: current.timeLimitSeconds * 1000, warnAtMs: 30_000, calmFromMs: CALM_ROUND_MS,
+        } : undefined}
+        actions={
+          <span className="typing-chip" title="Hints show every place that fits one open clue">
+            <Icon name="search" size={15} /> <span className="num">{current.hintsLeft}</span> {current.hintsLeft === 1 ? "hint" : "hints"} left
+          </span>
+        }
+        onExit={() => setLeaving(true)}
+        exitLabel="Leave"
+      >
+        <p className="typing-subline muted text-sm">
+          Name places that fit every clue · {poolText} · English, German or French
+          {current.hinted && <span className="elim-hinted-badge" title="This round doesn't count for personal bests">Hinted</span>}
+        </p>
+        <form className={`elim-input typing-guess${shaking ? " is-shaking" : ""}`} onAnimationEnd={() => setShaking(false)}
+          onSubmit={(event) => void submit(event)}>
+          <label htmlFor="elim-guess" className="sr-only">Name a country or territory</label>
+          <input id="elim-guess" ref={inputRef} autoFocus autoComplete="off" autoCapitalize="words" spellCheck={false}
+            placeholder="Type a country and press Enter" value={text} maxLength={80} onChange={(event) => { setText(event.target.value); setShaking(false); }}
+            onKeyDown={(event) => { if (event.key === "Escape" && text) { event.preventDefault(); setText(""); } }} />
+          <button className="primary" disabled={busy || !text.trim()}>{busy ? "…" : "Enter"}</button>
+        </form>
+        <p className={`elim-feedback ${feedback?.tone === "ok" ? "is-ok" : feedback ? "is-bad" : ""}`} role="status" aria-live="polite">
+          {feedback ? feedback.text : ""}
+        </p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="elim-groups">{groupCards}</div>
         <div className="elim-footer">
-          <span className="muted text-sm">{current.guesses} guesses · {current.wrong} didn't fit</span>
+          <span className="muted text-sm"><span className="num">{current.guesses}</span> guesses · <span className="num">{current.wrong}</span> didn't fit</span>
           {confirmGiveUp ? (
             <span
               className="elim-confirm"
@@ -494,8 +538,21 @@ function Play() {
             </button>
           )}
         </div>
+      </GameShell>
+      {sheets}
+      {leaving && (
+        <ConfirmDialog
+          id="elim-leave"
+          title="Leave this puzzle?"
+          confirmLabel="Save and leave"
+          cancelLabel="Keep playing"
+          onCancel={() => { setLeaving(false); window.setTimeout(() => inputRef.current?.focus(), 0); }}
+          onConfirm={() => navigate("/elimination")}
+        >
+          Your round is saved and you can continue it from the puzzle list – but the clock keeps running on the server.
+        </ConfirmDialog>
       )}
-    </div>
+    </>
   );
 }
 
@@ -505,46 +562,81 @@ function resultTitle(view: EliminationView) {
   return "Round over.";
 }
 
-function ResultBanner({ view, onAgain }: { view: EliminationView; onAgain: () => void }) {
+function Results({ view, groups, error }: { view: EliminationView; groups: ReactNode; error: string }) {
   const catalog = useLoad(() => api.elimCatalog(), view.id);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const next = useMemo(() => {
     const list = catalog.data ?? [];
     const index = list.findIndex((puzzle) => puzzle.id === view.puzzleId);
     return index >= 0 ? list[index + 1] ?? null : null;
   }, [catalog.data, view.puzzleId]);
+  // The catalog best already includes this round when it counted (unhinted).
   const best = catalog.data?.find((puzzle) => puzzle.id === view.puzzleId)?.best;
-  const percent = Math.round((view.solved / view.total) * 100);
+  const timeMs = Math.min(view.elapsedMs, view.timeLimitSeconds * 1000);
   async function play(puzzleId: string) {
-    setBusy(true);
+    setBusy(true); setMessage("");
     try { const started = await api.elimStart(puzzleId, requestId()); navigate(`/elimination/play/${started.id}`); }
-    catch { setBusy(false); }
+    catch (cause) { setMessage((cause as Error).message); setBusy(false); }
   }
   return (
-    <section className={`elim-result ${view.endReason === "all_solved" ? "is-perfect" : ""}`}>
-      <div className="elim-result-score">
-        <strong>{percent}%</strong>
-        <span>{view.solved} of {view.total} answers</span>
-      </div>
-      <dl>
-        <div><dt>Time</dt><dd>{formatClock(Math.min(view.elapsedMs, view.timeLimitSeconds * 1000))}</dd></div>
-        <div><dt>Guesses</dt><dd>{view.guesses}</dd></div>
-        <div><dt>Didn't fit</dt><dd>{view.wrong}</dd></div>
-        {best && <div><dt>Your best</dt><dd>{best.solved}/{view.total}</dd></div>}
-        {view.hinted && <div><dt>Hints</dt><dd>{view.hintsUsed}</dd></div>}
-      </dl>
-      {view.hinted && (
-        <p className="elim-hinted-note">
-          <span className="elim-hinted-badge">Hinted</span> This round used {view.hintsUsed === 1 ? "a hint" : `${view.hintsUsed} hints`}, so it doesn't count as a personal best.
+    <div className="mode-shell typing-results elim-results">
+      <ResultsScreen
+        game="elimination"
+        title={`Elimination results · ${eliminationDifficultyLabel(view.difficulty)} #${view.number}`}
+        headline={resultTitle(view)}
+        score={view.solved}
+        scoreLabel={`of ${view.total} answers`}
+        correct={view.solved}
+        total={view.total}
+        incorrect={0}
+        incorrectLabel={null}
+        skippedLabel="Unsolved"
+        skipped={Math.max(0, view.total - view.solved)}
+        timeMs={timeMs}
+        ranked={!view.hinted}
+        unrankedLabel="Hinted · not ranked"
+        previousBest={!view.hinted && best ? best.solved : null}
+        extra={[
+          { label: "Guesses", value: view.guesses, icon: "target" },
+          { label: "Didn't fit", value: view.wrong, icon: "xCircle" },
+          ...(view.hinted ? [{ label: "Hints used", value: view.hintsUsed, icon: "search" as const }] : []),
+          ...(best ? [{ label: "Your best", value: `${best.solved}/${view.total}`, icon: "medal" as const,
+            hint: best.solved === view.total ? formatClock(best.elapsedMs) : undefined }] : []),
+        ]}
+        onPlayAgain={() => void play(view.puzzleId)}
+        playAgainBusy={busy}
+        secondary={
+          <>
+            {next && (
+              <button type="button" className="secondary" disabled={busy} onClick={() => void play(next.id)}>Next puzzle →</button>
+            )}
+            <Link className="secondary" to="/elimination">All puzzles</Link>
+          </>
+        }
+        review={
+          <section className="typing-review elim-review" aria-labelledby="elim-review-title">
+            <h2 id="elim-review-title" className="typing-review-title">The clue chains</h2>
+            <p className="elim-cands-hint">
+              <Icon name="search" size={16} /> Select a number beside a clue to see every place that fit.
+            </p>
+            <div className="elim-groups">{groups}</div>
+          </section>
+        }
+      >
+        <p className="muted text-sm">
+          {view.pool === "un" ? "UN member states only" : "Countries and territories"} · {formatClock(timeMs)} of {formatClock(view.timeLimitSeconds * 1000)}
         </p>
-      )}
-      <div className="elim-result-actions">
-        <button type="button" className="primary" autoFocus disabled={busy} onClick={() => void play(view.puzzleId)}>Play again</button>
-        {next && <button type="button" className="secondary" disabled={busy} onClick={() => void play(next.id)}>Next puzzle →</button>}
-        <button type="button" className="secondary" onClick={onAgain}>All puzzles</button>
-      </div>
-    </section>
+        {view.hinted && (
+          <p className="elim-hinted-note">
+            <span className="elim-hinted-badge">Hinted</span> This round used {view.hintsUsed === 1 ? "a hint" : `${view.hintsUsed} hints`}, so it doesn't count as a personal best.
+          </p>
+        )}
+        <XpEarned xpGained={view.xpGained} xpDetails={view.xpDetails} noXpReason={eliminationNoXpReason(view)} />
+        {(message || error) && <p className="error" role="alert">{message || error}</p>}
+      </ResultsScreen>
+    </div>
   );
 }
 

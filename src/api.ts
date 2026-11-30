@@ -7,6 +7,8 @@ import { CapitalDirection, CapitalPoolMode, CapitalSession, CapitalBest, Capital
 import type { Achievement, DailyStatus, EliminationCandidates, EliminationGuess, EliminationHint, EliminationPuzzle, EliminationView, QuizCatalogRow, ReviewSession, ReviewSummary, RoundOptions } from "./domain";
 import type { GameStats, PersonalBest } from "./game-setup";
 import { demoGameStats, demoPersonalBests } from "./bests-demo";
+import type { Discovered } from "./discovered";
+import { demoDiscovered } from "./discovered-demo";
 import type { AdminQuestionInfo } from "./QuestionEditor";
 import { flagsDemo } from "./flags-demo";
 import { capitalsDemo } from "./capitals-demo";
@@ -118,7 +120,8 @@ export const api = {
   flagsStart: (direction: FlagsDirection, region: string | null, poolTier: FlagsPoolTier, requestId: string, options: RoundOptions = defaultRound) =>
     isDemo ? flagsDemo.start(direction, region, poolTier, requestId, options) : rpc<FlagsSession>("arena_flags_start", {
       p_direction: direction, p_region: region, p_pool_tier: poolTier, p_request_id: requestId, p_scope: options.scope,
-      p_selected_codes: poolTier === "manual" ? options.picks : null, p_size: options.size, p_time_limit_seconds: options.limit }),
+      p_selected_codes: poolTier === "manual" ? options.picks : null, p_size: options.size, p_time_limit_seconds: options.limit,
+      ...(options.survival ? { p_survival: true } : {}) }),
   flagsView: (id: string) => isDemo ? flagsDemo.view(id) : rpc<FlagsSession>("arena_flags_view", { p_session_id: id }),
   flagsAnswer: (id: string, entryId: string, choiceId: string | null, answer: string | null, requestId: string) =>
     isDemo ? flagsDemo.answer(id, entryId, choiceId, answer, requestId) : rpc<FlagsSession>("arena_flags_answer", {
@@ -143,7 +146,8 @@ export const api = {
   capitalsStart: (direction: CapitalDirection, poolMode: CapitalPoolMode, selectedCodes: string[], region: string | null, requestId: string, options: RoundOptions = defaultRound) => isDemo
     ? capitalsDemo.start(direction, poolMode, selectedCodes, region, requestId, options)
     : rpc<CapitalSession>("arena_capitals_start", { p_direction: direction, p_pool_mode: poolMode, p_selected_codes: selectedCodes, p_region: region,
-      p_request_id: requestId, p_scope: options.scope, p_size: options.size, p_time_limit_seconds: options.limit }),
+      p_request_id: requestId, p_scope: options.scope, p_size: options.size, p_time_limit_seconds: options.limit,
+      ...(options.survival ? { p_survival: true } : {}) }),
   capitalsView: (id: string) => isDemo ? capitalsDemo.view(id) : rpc<CapitalSession>("arena_capitals_view", { p_session_id: id }),
   capitalsAnswer: (id: string, entryId: string, answer: string, candidateId: string | null, requestId: string) => isDemo
     ? capitalsDemo.answer(id, entryId, answer, candidateId, requestId)
@@ -196,6 +200,7 @@ export const api = {
   achievements: () => isDemo ? onlineOnly<Achievement[]>("Achievements") : rpc<Achievement[]>("arena_achievements"),
   personalBests: () => isDemo ? demoPersonalBests() : rpc<PersonalBest[]>("arena_personal_bests"),
   gameStats: () => isDemo ? demoGameStats() : rpc<GameStats>("arena_game_stats"),
+  discovered: (): Promise<Discovered> => isDemo ? demoDiscovered() : rpc<Discovered>("arena_discovered"),
   exportData: () =>
     isDemo ? demo.exportData() : rpc<unknown>("arena_export"),
   deleteAccount: async () => {

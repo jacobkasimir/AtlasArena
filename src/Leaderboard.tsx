@@ -5,11 +5,17 @@ import { api, isDemo } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
 import { avatars, type Leaderboard, type LeaderboardPeriod, type LeaderboardPlayer } from "./domain";
 import { Meter } from "./setup-ui";
+import { levelProgress } from "./progression";
 
 const periods: { id: LeaderboardPeriod; label: string }[] = [
   { id: "all", label: "All time" },
   { id: "week", label: "This week" }
 ];
+
+/** What the ranking is based on. */
+export function periodNote(period: LeaderboardPeriod) {
+  return period === "week" ? "Ranked by XP earned over the last 7 days." : "Ranked by total XP.";
+}
 
 export function activeLabel(iso: string | null, now = Date.now()) {
   if (!iso) return "Not played yet";
@@ -37,11 +43,12 @@ function StatChips({ player }: { player: LeaderboardPlayer }) {
 }
 
 function LevelLine({ player }: { player: LeaderboardPlayer }) {
-  const inLevel = player.xp % 500;
+  // The level comes from the server (private.level_for_xp); the bar uses the same curve (progression.ts).
+  const { xpIntoLevel, xpForLevel } = levelProgress(player.xp);
   return (
     <span className="lb-level">
       <span className="lb-level-badge">Lv {player.level}</span>
-      <Meter done={inLevel} total={500} label={`Level ${player.level}: ${inLevel} of 500 XP to level ${player.level + 1}`} />
+      <Meter done={xpIntoLevel} total={xpForLevel} label={`Level ${player.level}: ${xpIntoLevel} of ${xpForLevel} XP to level ${player.level + 1}`} />
     </span>
   );
 }
@@ -172,7 +179,7 @@ export default function LeaderboardDialog({ onClose }: { onClose: () => void }) 
             <p className="eyebrow">Atlas Arena · Global</p>
             <h2 id="leaderboard-title" className="text-2xl font-black mt-1">Leaderboard</h2>
             <p className="muted text-sm mt-1">
-              {period === "week" ? "XP earned in quiz games over the last 7 days." : "Ranked by total XP from quiz games."}
+              {periodNote(period)}
             </p>
           </div>
           <button ref={closeRef} type="button" className="leaderboard-close secondary" aria-label="Close leaderboard" onClick={onClose}>

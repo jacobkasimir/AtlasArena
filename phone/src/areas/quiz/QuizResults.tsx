@@ -69,6 +69,8 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
   const missedRef = useRef<HTMLHeadingElement>(null);
   const { stats } = result;
   const ranked = result.mode !== "practice";
+  // Server XP for the round, including the daily challenge bonus.
+  const earnedXp = result.xpGained ?? stats.xp;
   const newBest = setsNewPersonalBest(result.mode, stats.score, result.previousBest);
   // challengeSetupUrl returns "/quiz?…", which is also the phone setup path.
   const setupUrl = challengeSetupUrl(result);
@@ -119,7 +121,7 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
         ranked={ranked}
         newBest={newBest}
         previousBest={result.previousBest}
-        xpGained={ranked ? stats.xp : null}
+        xpGained={ranked ? earnedXp : null}
         xpTotal={ranked ? xpTotal : null}
       >
         <p className="ph-quiz-result-context">
@@ -148,7 +150,7 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
       )}
 
       <StatGrid label="Round stats">
-        <StatTile label="XP earned" icon="sparkles" tone="awards" value={ranked ? stats.xp.toLocaleString() : "0"} />
+        <StatTile label="XP earned" icon="sparkles" tone="awards" value={ranked ? earnedXp.toLocaleString() : "0"} />
         <StatTile label="Incorrect" icon="warning" value={stats.incorrect} />
         <StatTile label="Best streak" icon="flame" tone="quiz" value={stats.bestStreak} />
         <StatTile

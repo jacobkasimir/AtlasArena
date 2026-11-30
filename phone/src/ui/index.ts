@@ -38,6 +38,5 @@ export {
   medalTier,
   tierStars,
   formatDuration,
-  XP_PER_LEVEL,
 } from "./game";
 export type { MedalTier, ResultHeroProps, SegmentOption } from "./game";

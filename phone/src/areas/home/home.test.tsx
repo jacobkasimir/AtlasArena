@@ -98,8 +98,8 @@ describe("phone Home", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Loading your home…");
     resolve(dashboard);
     expect(await screen.findByRole("heading", { level: 2, name: "Hi, Mia" })).toBeInTheDocument();
-    expect(screen.getByText("Level 3")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "Level 3: 240 of 500 XP" })).toBeInTheDocument();
+    expect(screen.getByText("Level 8")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Level 8: 50 of 330 XP" })).toBeInTheDocument();
     expect(screen.getByText("4-day streak")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Flags.*15 rounds|Flags.*2 rounds · 75% correct · 12 flags known/ })).toHaveAttribute("href", "/flags");
   });
@@ -248,12 +248,12 @@ describe("home data", () => {
 
 describe("level progress", () => {
   it.each([
-    [0, { level: 1, inLevel: 0, toNext: 500 }],
-    [499, { level: 1, inLevel: 499, toNext: 1 }],
-    [500, { level: 2, inLevel: 0, toNext: 500 }],
-    [1240, { level: 3, inLevel: 240, toNext: 260 }],
-    [-20, { level: 1, inLevel: 0, toNext: 500 }],
-    [Number.NaN, { level: 1, inLevel: 0, toNext: 500 }],
+    [0, { level: 1, inLevel: 0, toNext: 50, levelXp: 50 }],
+    [49, { level: 1, inLevel: 49, toNext: 1, levelXp: 50 }],
+    [50, { level: 2, inLevel: 0, toNext: 90, levelXp: 90 }],
+    [1240, { level: 8, inLevel: 50, toNext: 280, levelXp: 330 }],
+    [-20, { level: 1, inLevel: 0, toNext: 50, levelXp: 50 }],
+    [Number.NaN, { level: 1, inLevel: 0, toNext: 50, levelXp: 50 }],
   ])("%s XP → %o", (xp, expected) => {
     expect(levelProgress(xp)).toEqual(expected);
   });

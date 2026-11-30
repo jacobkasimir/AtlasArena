@@ -3,6 +3,8 @@
 // supabase/migrations/*_recall_game.sql: the browser hashes typed text with it
 // and the server re-hashes with the SQL version.
 
+import type { XpDetails } from "./progression";
+
 export type RecallKind = "countries" | "capitals";
 export type RecallScope = "un" | "all";
 export type RecallPool = "all" | "easy" | "manual";
@@ -50,6 +52,9 @@ export type RecallSession = {
   salt: string | null;
   ambiguous: string[];
   entries: RecallEntry[];
+  /** XP the server awarded for this round (0 for random samples and unfinished rounds). */
+  xpGained?: number;
+  xpDetails?: XpDetails;
 };
 
 export type RecallAnswerResult = {

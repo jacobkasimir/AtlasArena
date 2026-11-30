@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, describe, expect, it } from "vitest";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { MAX_LEVEL, dailyBonusXp, flagsRoundXp, levelFor, levelTable, repeatPercent } from "../src/progression";
 
 const url = process.env.TEST_SUPABASE_URL;
 const anon = process.env.TEST_SUPABASE_ANON_KEY;
@@ -302,4 +303,132 @@ describe.skipIf(!configured)("isolated Supabase integration project", () => {
     expect(reverseAnswer.data.score).toBe(100);
     expect(reverseAnswer.data.current.acceptedAnswers.map((item: any) => item.name)).toContain("France");
   }, 30000);
+
+  it("reports discovered places only from the caller's correct server-side outcomes", async () => {
+    const guest = createClient(url!, anon!, { auth: { persistSession: false } });
+    expect((await guest.rpc("arena_discovered")).error).not.toBeNull();
+
+    const a = createClient(url!, anon!, { auth: { persistSession: false } });
+    const b = createClient(url!, anon!, { auth: { persistSession: false } });
+    for (const client of [a, b]) {
+      const signed = await client.auth.signInAnonymously();
+      expect(signed.error).toBeNull();
+      users.push(signed.data.user!.id);
+    }
+    const empty = await a.rpc("arena_discovered");
+    expect(empty.error).toBeNull();
+    expect(empty.data).toEqual({ codes: [], bySource: { flags: 0, capitals: 0, recall: 0, quiz: 0 }, total: 0 });
+
+    const setup = await a.rpc("arena_flags_setup");
+    expect(setup.error).toBeNull();
+    if (!setup.data.summary.easyCount) return; // Isolated projects may not have imported country assets.
+    const game = await a.rpc("arena_flags_start", {
+      p_direction: "country_to_flag", p_region: null, p_pool_tier: "easy", p_request_id: crypto.randomUUID()
+    });
+    expect(game.error).toBeNull();
+    const sessionId = game.data.id as string;
+    const target = game.data.current.id as string;
+    const wrong = (game.data.current.choices as { id: string }[]).find(option => option.id !== target)!;
+    await a.rpc("arena_flags_answer", {
+      p_session_id: sessionId, p_entry_id: target, p_choice_id: wrong.id, p_answer: null, p_request_id: crypto.randomUUID()
+    });
+    expect((await a.rpc("arena_discovered")).data.total).toBe(0);
+
+    const correct = await a.rpc("arena_flags_answer", {
+      p_session_id: sessionId, p_entry_id: target, p_choice_id: target, p_answer: null, p_request_id: crypto.randomUUID()
+    });
+    expect(correct.error).toBeNull();
+    const found = await a.rpc("arena_discovered");
+    expect(found.error).toBeNull();
+    expect(found.data.bySource.flags).toBe(1);
+    expect(found.data.total).toBe(found.data.codes.length);
+    expect(found.data.codes.every((code: string) => /^[A-Z]{2}$/.test(code))).toBe(true);
+    expect((await b.rpc("arena_discovered")).data.total).toBe(0);
+
+    const abandoned = await a.rpc("arena_flags_abandon", { p_session_id: sessionId, p_request_id: crypto.randomUUID() });
+    expect(abandoned.error).toBeNull();
+    expect((await a.rpc("arena_discovered")).data.total).toBe(0);
+  }, 30000);
+
+  it("uses the same level curve as the app (arena_xp_rules vs src/progression.ts)", async () => {
+    const client = createClient(url!, anon!, { auth: { persistSession: false } });
+    const signed = await client.auth.signInAnonymously();
+    expect(signed.error).toBeNull();
+    users.push(signed.data.user!.id);
+    const probes = [0, 1, 49, 50, 51, 139, 140, 1729, 1730, 1890, 49489, 49490, 198989, 198990, 10_000_000];
+    const rules = await client.rpc("arena_xp_rules", { p_probe: probes });
+    expect(rules.error).toBeNull();
+    expect(rules.data.maxLevel).toBe(MAX_LEVEL);
+    expect(rules.data.levels).toEqual(levelTable());
+    expect(rules.data.probes).toEqual(probes.map((xp) => ({ xp, level: levelFor(xp) })));
+    expect(rules.data.repeatPercent).toEqual([repeatPercent(0), repeatPercent(3), repeatPercent(6)]);
+    expect(rules.data.dailyBonus).toEqual(Array.from({ length: 12 }, (_, day) => dailyBonusXp(day + 1).base));
+    const anonymous = createClient(url!, anon!, { auth: { persistSession: false } });
+    expect((await anonymous.rpc("arena_xp_rules")).error).not.toBeNull();
+  });
+
+  it("awards Flags XP once per ranked round and ends survival rounds at the first miss", async () => {
+    const a = createClient(url!, anon!, { auth: { persistSession: false } });
+    const signed = await a.auth.signInAnonymously();
+    expect(signed.error).toBeNull();
+    users.push(signed.data.user!.id);
+    const setup = await a.rpc("arena_flags_setup");
+    expect(setup.error).toBeNull();
+    const regions = (setup.data.regions as { id: string; easyCount: number }[]).filter((region) => region.easyCount > 0 && region.easyCount <= 40);
+    if (!regions.length) return; // Isolated projects may not have imported country assets.
+    const region = regions.sort((x, y) => x.easyCount - y.easyCount)[0].id;
+    const xpOf = async () => (await a.rpc("arena_dashboard")).data.profile.xp as number;
+    const before = await xpOf();
+
+    // Whole set, every flag right: +1 per flag, +10 when the set has at least 10.
+    let game = await a.rpc("arena_flags_start", { p_direction: "country_to_flag", p_region: region, p_pool_tier: "easy", p_request_id: crypto.randomUUID() });
+    expect(game.error).toBeNull();
+    const sessionId = game.data.id as string;
+    while (game.data.state === "active") {
+      const entry = game.data.current.id as string;
+      game = await a.rpc("arena_flags_answer", { p_session_id: sessionId, p_entry_id: entry, p_choice_id: entry, p_answer: null, p_request_id: crypto.randomUUID() });
+      expect(game.error).toBeNull();
+      game = await a.rpc("arena_flags_next", { p_session_id: sessionId, p_request_id: crypto.randomUUID() });
+      expect(game.error).toBeNull();
+    }
+    const total = game.data.total as number;
+    const expected = flagsRoundXp({ ranked: true, total, correct: total, correctWithoutHint: total, hintsUsed: 0 }).base;
+    expect(game.data.xpGained).toBe(expected);
+    expect(game.data.survival).toBe(false);
+    const results = await a.rpc("arena_flags_results", { p_session_id: sessionId });
+    expect(results.data.xpGained).toBe(expected);
+    expect(await xpOf()).toBe(before + expected);
+
+    // Survival: one right, then three wrong picks end the round; separate signature, cached retry.
+    let survival = await a.rpc("arena_flags_start", {
+      p_direction: "country_to_flag", p_region: region, p_pool_tier: "easy", p_request_id: crypto.randomUUID(), p_survival: true,
+    });
+    expect(survival.error).toBeNull();
+    expect(survival.data.survival).toBe(true);
+    expect(survival.data.poolSignature).not.toBe(game.data.poolSignature);
+    const survivalId = survival.data.id as string;
+    const first = survival.data.current.id as string;
+    await a.rpc("arena_flags_answer", { p_session_id: survivalId, p_entry_id: first, p_choice_id: first, p_answer: null, p_request_id: crypto.randomUUID() });
+    survival = await a.rpc("arena_flags_next", { p_session_id: survivalId, p_request_id: crypto.randomUUID() });
+    const second = survival.data.current;
+    for (const wrong of (second.choices as { id: string }[]).filter((choice) => choice.id !== second.id).slice(0, 3)) {
+      survival = await a.rpc("arena_flags_answer", { p_session_id: survivalId, p_entry_id: second.id, p_choice_id: wrong.id, p_answer: null, p_request_id: crypto.randomUUID() });
+    }
+    const nextId = crypto.randomUUID();
+    const ended = await a.rpc("arena_flags_next", { p_session_id: survivalId, p_request_id: nextId });
+    expect(ended.error).toBeNull();
+    expect(ended.data.state).toBe("completed");
+    expect(ended.data.entries).toHaveLength(2);
+    expect(ended.data.total).toBe(total);
+    expect(ended.data.xpGained).toBe(1);
+    const again = await a.rpc("arena_flags_next", { p_session_id: survivalId, p_request_id: nextId });
+    expect(again.data).toEqual(ended.data);
+    expect(await xpOf()).toBe(before + expected + 1);
+    const bests = (await a.rpc("arena_personal_bests")).data as { game: string; region: string | null; survival: boolean }[];
+    expect(bests.filter((best) => best.game === "flags" && best.region === region).map((best) => best.survival).sort()).toEqual([false, true]);
+    const mixed = await a.rpc("arena_flags_start", {
+      p_direction: "country_to_flag", p_region: region, p_pool_tier: "easy", p_request_id: crypto.randomUUID(), p_size: 10, p_survival: true,
+    });
+    expect(mixed.error).not.toBeNull();
+  }, 60000);
 });

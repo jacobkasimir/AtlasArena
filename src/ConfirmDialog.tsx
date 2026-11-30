@@ -26,7 +26,7 @@ export function ConfirmDialog({
   useModalDialog(true, dialogRef, onCancel, { initialFocus: ".confirm-cancel", canClose: () => !busy });
   return (
     <div
-      className="flags-dialog-backdrop"
+      className="flags-dialog-backdrop ui-dialog-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onCancel();
       }}
@@ -37,11 +37,11 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-text`}
-        className="card flags-confirm"
+        className="card flags-confirm ui-dialog"
       >
         <h2 id={`${id}-title`}>{title}</h2>
         <p id={`${id}-text`}>{children}</p>
-        <div>
+        <div className="ui-dialog-actions">
           <button type="button" className="secondary confirm-cancel" disabled={busy} onClick={onCancel}>
             {cancelLabel}
           </button>

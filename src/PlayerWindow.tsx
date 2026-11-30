@@ -19,8 +19,9 @@ import { Badge } from "./Achievements";
 import { BestsList, GameId, GameStats, PersonalBest, gameNames } from "./game-setup";
 import { Icon, IconTile, games as gameIcons, type IconName } from "./icons";
 import { useLoad } from "./components";
-import { Achievement, Dashboard, Mode, Summary, avatars, categories, level } from "./domain";
+import { Achievement, Dashboard, Mode, Summary, avatars, categories } from "./domain";
 import { usePrefs } from "./prefs";
+import { levelPercent, levelProgress } from "./ui/Level";
 import { AvatarPicker } from "./Profile";
 import { accuracy, modeNames } from "./quiz-meta";
 import { Meter } from "./setup-ui";
@@ -46,14 +47,8 @@ const sections: { id: PlayerSection; label: string; eyebrow: string; icon: IconN
   { id: "appearance", label: "Appearance", eyebrow: "Personalize", icon: "sun" },
 ];
 
-export const XP_PER_LEVEL = 500;
-
-/** Level, XP inside the current level and XP still needed for the next one (same rule as `level()` in domain.ts). */
-export function levelProgress(xp: number) {
-  const safe = Math.max(0, Math.floor(xp));
-  const into = safe % XP_PER_LEVEL;
-  return { level: level(safe), into, needed: XP_PER_LEVEL - into, percent: Math.round((into / XP_PER_LEVEL) * 100) };
-}
+// Level maths lives in src/progression.ts (via the design system); re-exported for existing imports.
+export { levelFor, levelProgress, xpForLevel } from "./ui/Level";
 
 /** "2h 05m", "14m" or "—" for a play time in milliseconds. */
 export function formatPlayTime(ms: number) {
@@ -464,7 +459,7 @@ function PlayerHeader({
             <div className="player-xp-labels">
               <strong>Level {progress.level}</strong>
               <span>
-                {(xp ?? 0).toLocaleString()} XP · {progress.needed.toLocaleString()} XP to level {progress.level + 1}
+                {(xp ?? 0).toLocaleString()} XP · {progress.xpToNext.toLocaleString()} XP to level {progress.level + 1}
               </span>
             </div>
             <div
@@ -472,11 +467,11 @@ function PlayerHeader({
               role="progressbar"
               aria-label={`Progress to level ${progress.level + 1}`}
               aria-valuemin={0}
-              aria-valuemax={XP_PER_LEVEL}
-              aria-valuenow={progress.into}
-              aria-valuetext={`${progress.into} of ${XP_PER_LEVEL} XP`}
+              aria-valuemax={progress.xpForLevel}
+              aria-valuenow={progress.xpIntoLevel}
+              aria-valuetext={`${progress.xpIntoLevel} of ${progress.xpForLevel} XP`}
             >
-              <span style={{ width: `${progress.percent}%` }} />
+              <span style={{ width: `${levelPercent(progress)}%` }} />
             </div>
           </div>
         ) : (
@@ -648,7 +643,7 @@ function OverviewSection({
       <Card
         title="Latest personal bests"
         action={
-          <Link className="text-link" to="/profile#statistics" onClick={onNavigate}>
+          <Link className="text-link" to="/statistics" onClick={onNavigate}>
             All bests →
           </Link>
         }
@@ -767,7 +762,7 @@ function AchievementHighlights({
           </div>
         </div>
       )}
-      <Link className="text-link" to="/profile#achievements" onClick={onNavigate}>
+      <Link className="text-link" to="/achievements" onClick={onNavigate}>
         All achievements →
       </Link>
     </div>
@@ -863,7 +858,7 @@ function StatisticsSection({
         </div>
       )}
 
-      <Link className="player-wide-link" to="/profile#statistics" onClick={onNavigate}>
+      <Link className="player-wide-link" to="/statistics" onClick={onNavigate}>
         <span>
           <strong>Full statistics</strong>
           <small>Every personal best, filters and the achievement grid</small>

@@ -1,0 +1,60 @@
+/*
+ * Desktop design tokens (Atlas Arena redesign, package A).
+ * Desktop-only: theme-tokens.css and game-tones.css are shared with the phone app and stay unchanged.
+ * Colours always come from theme-tokens.css; this file adds shape, depth, rhythm, motion and type.
+ * Plain CSS – no @apply / @layer.
+ */
+:root {
+  /* Radii – 4 steps replace the ~15 ad-hoc values. */
+  --r-sm: .6rem;    /* chips (non-pill), keycaps, small tiles */
+  --r-md: .9rem;    /* controls, buttons, answer cards (= --radius-control) */
+  --r-lg: 1.25rem;  /* cards, panels */
+  --r-xl: 1.75rem;  /* hero, game stage, results hero */
+  --r-pill: 999px;
+
+  /* Elevation – derived from the existing --shadow-card. */
+  --e-0: none;
+  --e-1: 0 1px 0 rgb(var(--c-line) / .12), 0 6px 18px rgb(0 0 0 / .10);
+  --e-2: var(--shadow-card);
+  --e-3: 0 28px 90px rgb(0 0 0 / .32);
+  --e-glow: 0 10px 30px rgb(var(--tone, var(--c-mint)) / .22);
+
+  /* Spacing – 4 px base (Tailwind steps 1, 2, 3, 4, 6, 8, 12). */
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-gutter: clamp(1.25rem, 2.5vw, 2rem);
+  --space-section: 2.5rem;
+  --space-card: 1.5rem;
+
+  /* Motion. Animations using these are gated by reduced-motion rules (see ui.css). */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 360ms;
+  --dur-reveal: 700ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+
+  /* Type scale. */
+  --fs-display: clamp(2.4rem, 4vw, 3.4rem);
+  --fs-h1: clamp(1.9rem, 3vw, 2.5rem);
+  --fs-h2: 1.5rem;
+  --fs-h3: 1.125rem;
+  --fs-body: 1rem;
+  --fs-small: .875rem;
+  --fs-micro: .75rem;
+  --fw-black: 850;
+}
+
+/* Reduced motion (OS or Settings → Reduce motion): every duration collapses to 0. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --dur-reveal: 0ms; }
+}
+html[data-motion="reduce"] { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --dur-reveal: 0ms; }
+
+/* Tabular numbers for every score, timer and stat value. */
+.num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }

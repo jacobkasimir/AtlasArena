@@ -4,6 +4,7 @@
 import { KeyboardEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { level } from "@shared/domain";
+import { levelProgress } from "@shared/progression";
 import { Icon, IconName, IconTile, Tone } from "@shared/icons";
 import { CALM_QUESTION_MS, showCountdown, usePrefs } from "@shared/prefs";
 import { GameButton, LinkGameButton } from "./GameButton";
@@ -27,9 +28,6 @@ export function medalTier(correct: number, total: number): MedalTier {
 /** Stars shown with the medal: gold 3, silver 2, bronze 1, none 0. */
 export const tierStars: Record<MedalTier, number> = { gold: 3, silver: 2, bronze: 1, none: 0 };
 const tierNames: Record<MedalTier, string> = { gold: "Gold", silver: "Silver", bronze: "Bronze", none: "No medal yet" };
-
-/** XP per level; must match level() in src/domain.ts (checked by a unit test). */
-export const XP_PER_LEVEL = 500;
 
 /** "1:05" for 65 000 ms, "0:09" for 9 000 ms. */
 export function formatDuration(ms: number): string {
@@ -105,6 +103,8 @@ export type ResultHeroProps = {
   /** XP this round gave, and the player's XP total after it (from the server). Both needed for the bar. */
   xpGained?: number | null;
   xpTotal?: number | null;
+  /** XP the server awarded when the total is not loaded (Flags, Capitals, Recall, Elimination): a plain "+N XP" line. */
+  xpEarned?: number | null;
   /** Haptic/sound on first show (levelUp > reward > complete). Default true. */
   feedback?: boolean;
   /** Extra content under the stats (badges, notes). */
@@ -130,6 +130,7 @@ export function ResultHero({
   previousBest,
   xpGained,
   xpTotal,
+  xpEarned,
   feedback = true,
   children,
 }: ResultHeroProps) {
@@ -207,6 +208,11 @@ export function ResultHero({
       {hasXp && (
         <XpBar xpBefore={xpBefore} xpAfter={xpAfter} gained={Math.max(0, xpGained as number)} levelUp={levelUp} />
       )}
+      {!hasXp && typeof xpEarned === "number" && (
+        <p className="ph-xp ph-xp-line" data-testid="ph-xp-gained">
+          <strong>+{Math.max(0, xpEarned).toLocaleString("en-US")} XP</strong>
+        </p>
+      )}
       {children}
     </section>
   );
@@ -214,17 +220,21 @@ export function ResultHero({
 
 /** XP gained this round: "+120 XP", a bar that fills from the old to the new value, and the level-up moment. */
 export function XpBar({ xpBefore, xpAfter, gained, levelUp }: { xpBefore: number; xpAfter: number; gained: number; levelUp: boolean }) {
-  const levelAfter = level(xpAfter);
-  const inLevelAfter = xpAfter % XP_PER_LEVEL;
-  const startPercent = levelUp ? 0 : ((xpBefore % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
-  const endPercent = (inLevelAfter / XP_PER_LEVEL) * 100;
+  // Levels get harder level by level (src/progression.ts), so each bar is measured against its own level.
+  const after = levelProgress(xpAfter);
+  const before = levelProgress(xpBefore);
+  const levelAfter = after.level;
+  const inLevelAfter = after.xpIntoLevel;
+  const levelXp = Math.max(1, after.xpForLevel);
+  const startPercent = levelUp ? 0 : (before.xpIntoLevel / Math.max(1, before.xpForLevel)) * 100;
+  const endPercent = after.isMaxLevel ? 100 : (inLevelAfter / levelXp) * 100;
   const shown = useCountUp(endPercent, { from: startPercent, durationMs: 1100, delayMs: 350 });
   return (
     <div className="ph-xp" data-level-up={levelUp || undefined}>
       <div className="ph-xp-line">
         <strong>+{gained.toLocaleString("en-US")} XP</strong>
         <span>
-          Level {levelAfter} · {XP_PER_LEVEL - inLevelAfter} XP to level {levelAfter + 1}
+          Level {levelAfter} · {after.xpToNext} XP to level {levelAfter + 1}
         </span>
       </div>
       <div
@@ -232,9 +242,9 @@ export function XpBar({ xpBefore, xpAfter, gained, levelUp }: { xpBefore: number
         role="progressbar"
         aria-label={`Level ${levelAfter} progress`}
         aria-valuemin={0}
-        aria-valuemax={XP_PER_LEVEL}
+        aria-valuemax={after.xpForLevel}
         aria-valuenow={inLevelAfter}
-        aria-valuetext={`${inLevelAfter} of ${XP_PER_LEVEL} XP`}
+        aria-valuetext={`${inLevelAfter} of ${after.xpForLevel} XP`}
       >
         <div className="ph-xp-fill" style={{ width: `${shown}%` }} />
       </div>

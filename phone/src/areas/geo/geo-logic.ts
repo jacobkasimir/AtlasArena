@@ -49,6 +49,7 @@ export const flagsChoiceOf = (s: FlagsSession): GameChoice => ({
   picks: s.poolTier === "manual" ? (s.selectedCodes ?? []) : [],
   size: s.sampleSize ?? null,
   limit: s.timeLimitSeconds ?? null,
+  ...(s.survival ? { survival: true } : {}),
 });
 
 export const capitalsChoiceOf = (s: CapitalSession): GameChoice => ({
@@ -59,6 +60,7 @@ export const capitalsChoiceOf = (s: CapitalSession): GameChoice => ({
   picks: s.poolMode === "manual" ? s.selectedCodes : [],
   size: s.sampleSize ?? null,
   limit: s.timeLimitSeconds ?? null,
+  ...(s.survival ? { survival: true } : {}),
 });
 
 export type Tone = "success" | "error" | "warning" | "info";

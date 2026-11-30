@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
+import { Icon } from "./icons";
 import { Review } from "./domain";
+import { FeedbackBanner } from "./ui/FeedbackBanner";
+import { ErrorState, LoadingState } from "./ui/States";
+
+export { EmptyState, Skeleton, StatusMessage } from "./ui/States";
 
 export function useLoad<T>(load: () => Promise<T>, key: string | number = "") {
   const [data, setData] = useState<T>();
@@ -24,26 +29,13 @@ export function useLoad<T>(load: () => Promise<T>, key: string | number = "") {
   }, [key, nonce]);
   return { data, error, reload: () => setNonce((n) => n + 1) };
 }
+/** Error message with an optional "Try again" (unified look: ui/States ErrorState). */
 export function ErrorBox({ message, retry }: { message: string; retry?: () => void }) {
-  if (!message) return null;
-  return (
-    <div className="error" role="alert" aria-live="assertive">
-      <p>{message}</p>
-      {retry && (
-        <button className="secondary mt-3" onClick={retry}>
-          Try again
-        </button>
-      )}
-    </div>
-  );
+  return <ErrorState message={message} retry={retry} />;
 }
-export function Loading() {
-  return (
-    <div className="loading-panel" role="status" aria-live="polite">
-      <span className="loading-indicator" aria-hidden="true" />
-      <span className="muted">Loading your next adventure…</span>
-    </div>
-  );
+/** Page-level loading state (unified look: ui/States LoadingState). */
+export function Loading({ label }: { label?: string } = {}) {
+  return <LoadingState label={label} />;
 }
 export function OfflineBanner() {
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
@@ -59,34 +51,26 @@ export function OfflineBanner() {
   }, []);
   return online ? null : (
     <div className="offline-banner" role="status" aria-live="polite">
-      <span aria-hidden="true">◌</span> You’re offline. Local demo progress is available; account features need a
+      <Icon name="warning" size={16} /> You’re offline. Local demo progress is available; account features need a
       connection.
     </div>
   );
 }
+/** Quiz answer feedback (unified look: ui/FeedbackBanner). */
 export function Feedback({ review }: { review: Review }) {
   return (
-    <section
+    <FeedbackBanner
       className={`feedback-card ${review.correct ? "is-correct" : "is-incorrect"}`}
-      aria-live="polite"
-      aria-atomic="true"
+      outcome={review.correct ? "correct" : "incorrect"}
+      points={review.points}
+      correctAnswer={review.correctAnswer}
+      yourAnswer={review.chosen}
     >
-      <p className="font-bold">
-        <span aria-hidden="true">{review.correct ? "✓" : "✕"}</span> {review.correct ? "Correct" : "Not quite"} · +
-        {review.points} points
-      </p>
-      <p className="mt-2 font-semibold">Correct answer: {review.correctAnswer}</p>
-      {!review.correct && <p className="muted">Your answer: {review.chosen}</p>}
-      <p className="mt-3">{review.explanation}</p>
-      <a
-        className="text-mint underline mt-3 inline-block"
-        href={review.source}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
+      <p>{review.explanation}</p>
+      <a className="text-mint underline mt-3 inline-block" href={review.source} target="_blank" rel="noopener noreferrer">
         Source reference
       </a>
-    </section>
+    </FeedbackBanner>
   );
 }
 export function download(name: string, data: unknown) {

@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoPersonalBests } from "./bests-demo";
 import { capitalsDemo } from "./capitals-demo";
 import { flagsDemo } from "./flags-demo";
-import { GameChoice, PersonalBest, SetupPlace, describeSetup, filterPlaces, initialChoice, matchesBest, setupUrl } from "./game-setup";
+import { createElement } from "react";
+import { cleanup, render, fireEvent, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { GameChoice, GameSetup, PersonalBest, SetupPlace, TimeLeft, describeSetup, filterPlaces, initialChoice, matchesBest, roundOptions, setupUrl } from "./game-setup";
 import { recallDemo } from "./recall-demo";
 
 const places: SetupPlace[] = [
@@ -109,5 +112,100 @@ describe("demo rounds with the shared options", () => {
     expect(own.size).toBeNull();
     expect(own.ranked).toBe(true);
     expect(own.selectedCodes).toEqual(["GB", "IS"]);
+  });
+});
+
+describe("survival option (Flags and Capitals)", () => {
+  it("round-trips through the URL, never with a sample or a time limit, and not for Recall", () => {
+    const survival = choice({ survival: true });
+    const url = new URL(setupUrl("flags", survival), "https://atlas.test");
+    expect(url.searchParams.get("survival")).toBe("1");
+    expect(initialChoice("flags", url.searchParams, ["a", "b"])).toEqual(survival);
+    expect(initialChoice("capitals", new URLSearchParams("mode=a&survival=1&size=10&limit=300"), ["a"]))
+      .toMatchObject({ survival: true, size: null, limit: null });
+    expect(initialChoice("recall", new URLSearchParams("mode=a&survival=1"), ["a"]).survival).toBeUndefined();
+    expect(setupUrl("flags", choice())).not.toContain("survival");
+  });
+
+  it("keeps survival bests apart and tags the setup", () => {
+    const best: PersonalBest = { game: "flags", mode: "a", scope: "all", region: null, pool: "all", selectedCodes: [],
+      timeLimitSeconds: null, total: 12, correct: 4, score: 400, maxScore: 1200, elapsedMs: 1000, completedAt: "", runCount: 1, survival: true };
+    expect(matchesBest(best, "flags", choice({ survival: true }))).toBe(true);
+    expect(matchesBest(best, "flags", choice())).toBe(false);
+    expect(matchesBest({ ...best, survival: false }, "flags", choice())).toBe(true);
+    expect(describeSetup({ scope: "all", region: null, pool: "all", limit: null, survival: true })).toBe("All countries & territories · Whole world · Survival");
+    expect(roundOptions(choice({ survival: true }))).toMatchObject({ survival: true, size: null, limit: null });
+    expect(roundOptions(choice())).not.toHaveProperty("survival");
+  });
+
+  it("offers Survival in the setup screen, turns off the time limit and starts a survival round", async () => {
+    const onStart = vi.fn(async () => undefined);
+    const props = {
+      eyebrow: "Flags", title: "Flags", intro: "Intro", modes: [{ value: "a", title: "Mode A", text: "Plays mode A." }], places,
+      regions: [{ id: "Europe", name: "Europe" }, { id: "Africa", name: "Africa" }], unit: () => "flags",
+      initial: choice({ limit: 300 }), resume: [], resumeEmpty: "None", bests: [], onStart,
+    };
+    const flags = render(createElement(MemoryRouter, null, createElement(GameSetup, { game: "flags", ...props })));
+    fireEvent.click(screen.getByRole("button", { name: "Survival" }));
+    expect(screen.getByRole("button", { name: "Survival" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "5 min" })).toBeDisabled();
+    expect(screen.getByText(/until your first miss/)).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole("button", { name: "Survival" }).closest("form")!);
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect(onStart.mock.calls[0]).toEqual([expect.objectContaining({ survival: true, size: null, limit: null })]);
+    flags.unmount();
+    render(createElement(MemoryRouter, null, createElement(GameSetup, { game: "recall", ...props })));
+    expect(screen.queryByRole("button", { name: "Survival" })).toBeNull();
+  });
+});
+
+describe("setup screen look and clarity", () => {
+  beforeEach(() => cleanup());
+  afterEach(() => cleanup());
+  const props = {
+    eyebrow: "Flags", title: "Flags", intro: "Intro",
+    modes: [{ value: "a", title: "Mode A", text: "Plays mode A." }, { value: "b", title: "Mode B", text: "Plays mode B." }],
+    places, regions: [{ id: "Europe", name: "Europe" }, { id: "Africa", name: "Africa" }],
+    unit: (count: number) => (count === 1 ? "place" : "places"), initial: choice(), resume: [], resumeEmpty: "None", bests: [] as PersonalBest[],
+    onStart: vi.fn(async () => undefined),
+  };
+  const show = (extra: Partial<typeof props> = {}, path = "/flags") =>
+    render(createElement(MemoryRouter, { initialEntries: [path] }, createElement(GameSetup, { game: "flags", ...props, ...extra })));
+
+  it("shows the modes as selectable cards with their place count and best", () => {
+    const best: PersonalBest = { game: "flags", mode: "b", scope: "all", region: null, pool: "all", selectedCodes: [],
+      timeLimitSeconds: null, total: 2, correct: 2, score: 2, maxScore: 2, elapsedMs: 1000, completedAt: "", runCount: 1 };
+    show({ bests: [best] });
+    const a = screen.getByRole("button", { name: "Mode A" });
+    const b = screen.getByRole("button", { name: "Mode B" });
+    expect(a).toHaveAttribute("aria-pressed", "true");
+    expect(a).toHaveAccessibleDescription(/Plays mode A\. 3 places/);
+    expect(b).toHaveAccessibleDescription(/2 places Best 2\/2/);
+    fireEvent.click(b);
+    expect(b).toHaveAttribute("aria-pressed", "true");
+    expect(a).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("says before the start whether a round is ranked or practice", () => {
+    const many = Array.from({ length: 12 }, (_, i): SetupPlace => ({ code: `P${i}`, name: `Place ${i}`, region: "Europe", un: true, easy: true, alpha2: null, modes: ["a"] }));
+    show({ places: many });
+    expect(screen.getByText(/^Ranked/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "10 random" }));
+    expect(screen.getByText("Practice · not ranked")).toBeInTheDocument();
+    expect(screen.getByText("Random samples never set a personal best.")).toBeInTheDocument();
+  });
+
+  it("notes a remembered setup, but not for a replay link", () => {
+    localStorage.setItem("atlas-setup-flags", JSON.stringify({ mode: "b" }));
+    const remembered = show();
+    expect(screen.getByText("Your last setup on this device is selected.")).toBeInTheDocument();
+    remembered.unmount();
+    show({}, "/flags?mode=a");
+    expect(screen.queryByText("Your last setup on this device is selected.")).toBeNull();
+  });
+
+  it("draws the time left of a timed round as a timer bar", () => {
+    render(createElement(TimeLeft, { ms: 90_000, totalMs: 300_000 }));
+    expect(screen.getByRole("timer")).toHaveAccessibleName("Time left: 90 seconds");
   });
 });

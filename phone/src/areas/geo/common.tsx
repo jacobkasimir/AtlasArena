@@ -282,10 +282,12 @@ export function roundTagList(round: {
   picks?: number;
   sampleSize?: number | null;
   timeLimitSeconds?: number | null;
+  survival?: boolean;
 }) {
   return [
     round.scope === "un" ? "UN member states" : null,
     round.pool === "easy" ? "Well-known" : round.pool === "manual" ? `${round.picks ?? 0} picked` : null,
+    round.survival ? "Survival" : null,
     round.sampleSize ? `Practice · ${round.sampleSize} random` : null,
     round.timeLimitSeconds ? `${round.timeLimitSeconds / 60} min limit` : null,
   ];

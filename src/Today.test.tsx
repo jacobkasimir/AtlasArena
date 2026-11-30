@@ -45,4 +45,24 @@ it("links to the review and shows the closest badges", () => {
   expect(screen.getByRole("link", { name: "Review 10 mistakes →" })).toHaveAttribute("href", "/review");
   expect(screen.getByText("1 of 2 badges earned")).toBeInTheDocument();
   expect(screen.getByText("40/50")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "All badges →" })).toHaveAttribute("href", "/achievements");
+});
+
+it("explains the demo for review and achievements and can use h2 headings", () => {
+  render(<MemoryRouter>
+    <ReviewCard summary={null} headingLevel={2} />
+    <AchievementsCard achievements={null} />
+  </MemoryRouter>);
+  expect(screen.getByRole("heading", { level: 2, name: "Review my mistakes" })).toBeInTheDocument();
+  expect(screen.getAllByText(/not in the local demo/)).toHaveLength(2);
+});
+
+it("shows daily XP only when the server reports it", () => {
+  const { rerender } = render(<MemoryRouter><DailyCard status={{ ...daily, sessionId: null, state: null, xp: { quiz: null, bonus: null, bonusIfCompleted: 19 } }} /></MemoryRouter>);
+  expect(screen.getByText("+19 XP")).toBeInTheDocument();
+  rerender(<MemoryRouter><DailyCard status={{ ...daily, xp: { quiz: 32, bonus: 19, bonusIfCompleted: 19 } }} /></MemoryRouter>);
+  expect(screen.getByText("Daily bonus").nextSibling).toHaveTextContent("+19 XP");
+  expect(screen.getByText("Quiz XP").nextSibling).toHaveTextContent("+32");
+  rerender(<MemoryRouter><DailyCard status={{ ...daily, sessionId: null, state: null }} /></MemoryRouter>);
+  expect(screen.queryByText(/daily bonus/i)).not.toBeInTheDocument();
 });

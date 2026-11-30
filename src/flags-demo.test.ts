@@ -117,4 +117,21 @@ describe("Flags local learning flow",()=>{
     expect((await flagsDemo.delete(s.id,uuid())).deleted).toBe(true);
     expect((await flagsDemo.setup()).activeSessions).toHaveLength(0);
   });
+  it("ends a survival round at the first miss and leaves unreached flags out of the results",async()=>{
+    const options={scope:"all" as const,picks:[],size:null,limit:null,survival:true};
+    const s=await flagsDemo.start("flag_to_country",null,"easy",uuid(),options);
+    expect(s.survival).toBe(true);
+    const first=s.current!;
+    const right=await flagsDemo.answer(s.id,first.id,first.id,first.id.toLowerCase(),uuid());
+    expect(right.current?.outcome).toBe("correct");
+    const second=(await flagsDemo.next(s.id,uuid())).current!;
+    const skipped=await flagsDemo.skip(s.id,second.id,uuid());
+    expect(skipped.state).toBe("active");
+    const done=await flagsDemo.next(s.id,uuid());
+    expect(done.state).toBe("completed");
+    const results=await flagsDemo.results(s.id);
+    expect(results.entries).toHaveLength(2);
+    expect(results.correct).toBe(1);expect(results.skipped).toBe(1);
+    await expect(flagsDemo.start("flag_to_country",null,"easy",uuid(),{...options,size:10})).rejects.toThrow(/Survival/);
+  });
 });

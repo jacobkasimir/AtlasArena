@@ -4,7 +4,9 @@ import {
   DEFAULT_HINT_LIMIT,
   ELIMINATION_DIFFICULTIES,
   candidatesAt,
+  completedChains,
   eliminationDifficultyLabel,
+  eliminationNoXpReason,
   eliminationHowItWorks,
   filterCandidates,
   foldName,
@@ -13,6 +15,7 @@ import {
   hintErrorText,
   hintRows,
   nextStep,
+  rewardedChains,
   stepSummary,
 } from "./elimination-domain";
 
@@ -182,5 +185,27 @@ describe("shared setup texts", () => {
     expect(phone[2]).toContain("tap it");
     expect(desktop[4]).toContain(`(${DEFAULT_HINT_LIMIT} per round)`);
     expect(phone[4]).toBe(desktop[4]);
+  });
+});
+
+describe("round feedback", () => {
+  const round = (green: number, orange: number) => ({
+    groups: [
+      { colour: "green", size: 2, solved: green, answer: null, steps: [] },
+      { colour: "orange", size: 3, solved: orange, answer: null, steps: [] },
+    ],
+  }) as unknown as EliminationView;
+
+  it("finds the chains that moved on and the ones that were just solved", () => {
+    expect(rewardedChains(round(0, 0), round(1, 1))).toEqual(["green", "orange"]);
+    expect(rewardedChains(round(1, 1), round(1, 1))).toEqual([]);
+    expect(completedChains(round(1, 1), round(2, 2))).toEqual(["green"]);
+    expect(completedChains(round(2, 2), round(2, 3))).toEqual(["orange"]);
+  });
+
+  it("explains why a round earned no XP", () => {
+    expect(eliminationNoXpReason({ hinted: true, solved: 5 })).toBe("Hinted rounds earn no XP.");
+    expect(eliminationNoXpReason({ hinted: false, solved: 0 })).toBe("Solve at least one clue to earn XP.");
+    expect(eliminationNoXpReason({ hinted: false, solved: 4 })).toMatch(/only once/);
   });
 });

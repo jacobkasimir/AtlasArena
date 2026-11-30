@@ -50,6 +50,16 @@ describe("PhoneSuggestion", () => {
     expect(localStorage.getItem(VIEW_MODE_KEY)).toBe("phone");
   });
 
+  it("maps the new desktop pages to their phone counterparts", () => {
+    deviceIsPhone(true);
+    renderAt("/statistics");
+    expect(screen.getByRole("link", { name: "Open phone version" })).toHaveAttribute("href", "/phone/profile/statistics");
+    cleanup();
+    renderAt("/games");
+    expect(screen.getByRole("link", { name: "Open phone version" })).toHaveAttribute("href", "/phone/games");
+    expect(screen.getByText("Atlas Arena has a version made for phones.")).toBeInTheDocument();
+  });
+
   it("stays hidden on desktop screens and after an explicit Desktop choice", () => {
     deviceIsPhone(false);
     renderAt();

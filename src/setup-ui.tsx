@@ -1,7 +1,6 @@
 // Shared building blocks for every mode's setup screen and in-game feedback,
 // so Quiz, Flags, Capitals and Recall look and behave the same way.
-import { Icon } from "./icons";
-import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { usePrefs } from "./prefs";
 
@@ -131,21 +130,8 @@ export function ResumeList({ items, empty }: { items: ResumeItem[]; empty: strin
   );
 }
 
-/** "3 in a row" badge that pops whenever the streak grows past 2. */
-export function StreakBadge({ streak }: { streak: number }) {
-  const [pop, setPop] = useState(0);
-  const last = useRef(streak);
-  useEffect(() => {
-    if (streak > last.current && streak >= 3) setPop((value) => value + 1);
-    last.current = streak;
-  }, [streak]);
-  if (streak < 3) return null;
-  return (
-    <span key={pop} className="streak-badge" role="status" aria-live="polite">
-      <Icon name="flame" size={15} /> {streak} in a row
-    </span>
-  );
-}
+/** "3 in a row" badge that pops whenever the streak grows past 2 (shared design-system component). */
+export { StreakBadge } from "./ui/StreakBadge";
 
 /** Thin bar that fills while an auto-continue countdown runs; click anywhere on it to skip. */
 export function AutoContinueBar({ ms, onSkip }: { ms: number; onSkip?: () => void }) {

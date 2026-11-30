@@ -1,15 +1,19 @@
 import { IconTile } from "./icons";
-import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
-import { getPrefs, showCountdown, useLeaveGuard, usePrefs } from "./prefs";
+import { CALM_ROUND_MS, getPrefs, haptic, useLeaveGuard, usePrefs } from "./prefs";
 import { cue } from "./sound";
 import { Meter } from "./setup-ui";
 import { GameChoice, GameSetup, PersonalBest, RoundTags, SetupPlace, initialChoice, setupUrl } from "./game-setup";
+import { XpEarned, roundNoXpReason } from "./XpEarned";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { GameShell, ResultsScreen } from "./ui";
+import "./styles/typing.css";
 import {
   RecallAnswerResult, RecallChoice, RecallEntry, RecallKind, RecallLang, RecallScope, RecallSession, RecallSetup,
-  buildRecallIndex, classifyRecall, formatClock, langLabel, normalizeRecall, recallHash, recallPercent
+  buildRecallIndex, classifyRecall, formatClock, langLabel, normalizeRecall, recallHash
 } from "./recall-domain";
 
 const requestId = () => crypto.randomUUID();
@@ -161,6 +165,7 @@ function Play() {
   const [shaking, setShaking] = useState(false);
   const [confirmGiveUp, setConfirmGiveUp] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const prefs = usePrefs();
   useLeaveGuard(session?.state === "active");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -213,6 +218,7 @@ function Play() {
     setFeed(current => [{ position, text: typed, name: null, lang, at: Date.now() }, ...current].slice(0, 8));
     setText("");
     cue("correct");
+    haptic("correct");
     setHint({ tone: "ok", text: `✓ ${typed}${lang !== "en" ? ` (${langLabel[lang]})` : ""}` });
     api.recallAnswer(active.id, position, typed).then((result: RecallAnswerResult) => {
       if (result.status === "found" || result.status === "already_found") {
@@ -265,6 +271,7 @@ function Play() {
       setHint({ tone: "bad", text: `“${value.trim()}” isn't in this set.` });
       setShaking(true);
       cue("wrong");
+      haptic("wrong");
       inputRef.current?.select();
     } else {
       setHint(null);
@@ -276,118 +283,135 @@ function Play() {
     inputRef.current?.focus();
   }
 
-  function onChange(event: ChangeEvent<HTMLInputElement>) { setText(event.target.value); void evaluate(event.target.value, false); }
+  function onChange(event: ChangeEvent<HTMLInputElement>) { setText(event.target.value); setShaking(false); void evaluate(event.target.value, false); }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") { event.preventDefault(); void evaluate(text, true); }
     if (event.key === "Escape") { setText(""); setHint(null); window.clearTimeout(waitTimer.current); }
   }
 
   const foundCount = found.size;
-  const percent = recallPercent(foundCount, active.total);
   const groups = active.kind === "countries"
     ? [...new Set(active.entries.map(entry => entry.region ?? "Other"))].map(name => ({ name, entries: active.entries.filter(entry => (entry.region ?? "Other") === name) }))
     : [{ name: "", entries: active.entries }];
-  const lowTime = remaining !== null && remaining < 60_000;
+  const timed = remaining !== null && Boolean(active.timeLimitSeconds);
+
+  const feedList = (
+    <section className="typing-feed-card" aria-labelledby="recall-feed-title">
+      <h2 id="recall-feed-title" className="typing-aside-title">Recently found</h2>
+      {feed.length > 0 ? (
+        <ol className="recall-feed typing-feed" aria-label="Recently found">
+          {feed.map((item, index) => (
+            <li key={`${item.position}-${item.at}`} className={index === 0 ? "is-new" : undefined}>
+              <Flag alpha2={found.get(item.position)?.alpha2 ?? null} />
+              <span className="recall-feed-text">{item.name && normalizeRecall(item.name) !== normalizeRecall(item.text) ? <>{item.text} <span className="muted">→ {item.name}</span></> : item.name ?? item.text}</span>
+              <LangTag lang={item.lang} />
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="muted text-sm">Every name you get right lands here.</p>
+      )}
+      <p className="muted text-sm typing-aside-note">English, German or French. Accents, hyphens and “the” don't matter.</p>
+    </section>
+  );
 
   return (
-    <div className="mode-shell recall-play">
-      <section className="card recall-console">
-        <div className="recall-console-head">
-          <div>
-            <p className="eyebrow">Atlas Recall</p>
-            <h1 className="recall-play-title" tabIndex={-1}>{setTitle(active.kind, active.scope, active.region)}</h1>
+    <>
+      <GameShell
+        game="recall"
+        className="typing-shell recall-play"
+        mode={setTitle(active.kind, active.scope, active.region)}
+        difficulty={active.kind === "countries" ? "Countries" : "Capitals"}
+        progress={{ done: foundCount, total: active.total, label: "Found" }}
+        score={timed ? undefined : formatClock(elapsed)}
+        scoreLabel="Time"
+        timer={timed ? {
+          msLeft: remaining ?? 0, totalMs: (active.timeLimitSeconds ?? 0) * 1000, warnAtMs: 60_000, calmFromMs: CALM_ROUND_MS,
+        } : undefined}
+        onExit={() => setLeaving(true)}
+        exitLabel="Save and leave"
+        aside={feedList}
+      >
+        <section className="typing-console" aria-label="Your answer">
+          <div className="typing-console-head">
+            <p className="typing-count num" aria-hidden="true">
+              <strong>{foundCount}</strong><span>/{active.total}</span>
+            </p>
             <RoundTags pool={active.pool} picks={active.selectedCount} sample={active.size} limit={active.timeLimitSeconds} />
           </div>
-          <div className="recall-stats">
-            <div className="recall-stat"><span>Found</span><strong>{foundCount}<small>/{active.total}</small></strong></div>
-            <div className={`recall-stat ${lowTime ? "is-low" : ""}`} role="timer">
-              <span>{remaining !== null ? "Left" : "Time"}</span>
-              <strong>
-                {remaining !== null && !showCountdown(prefs, remaining)
-                  ? "Timed"
-                  : formatClock(remaining !== null ? remaining : elapsed)}
-              </strong>
-            </div>
-          </div>
-        </div>
-        <div className="recall-progress" role="progressbar" aria-valuemin={0} aria-valuemax={active.total} aria-valuenow={foundCount} aria-label="Progress">
-          <span style={{ width: `${percent}%` }} />
-        </div>
-
-        <label className="sr-only" htmlFor="recall-input">Type a {noun(active.kind, 1)}</label>
-        <input id="recall-input" ref={inputRef} className={`recall-input ${shaking ? "is-shaking" : ""}`} onAnimationEnd={() => setShaking(false)}
-          value={text} onChange={onChange} onKeyDown={onKeyDown} disabled={finishing}
-          placeholder={active.kind === "countries" ? "Type a country…" : "Type a capital…"}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="done" maxLength={120} />
-        <p className={`recall-hint ${hint ? `is-${hint.tone}` : ""}`} role="status" aria-live="polite">
-          {hint?.text ?? "English, German or French – accepted as you type. Accents and hyphens don't matter."}
-        </p>
-
-        {feed.length > 0 && (
-          <ol className="recall-feed" aria-label="Recently found">
-            {feed.map(item => (
-              <li key={`${item.position}-${item.at}`}>
-                <Flag alpha2={found.get(item.position)?.alpha2 ?? null} />
-                <span className="recall-feed-text">{item.name && normalizeRecall(item.name) !== normalizeRecall(item.text) ? <>{item.text} <span className="muted">→ {item.name}</span></> : item.name ?? item.text}</span>
-                <LangTag lang={item.lang} />
-              </li>
-            ))}
-          </ol>
-        )}
-
-        <div className="recall-console-actions">
-          {confirmGiveUp ? (
-            <div
-              className="recall-confirm"
-              role="group"
-              aria-label="Give up?"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") { event.preventDefault(); keepGoing(); }
-              }}
-            >
-              <span className="muted text-sm">Reveal the missing {noun(active.kind)} and end the round?</span>
-              <button ref={keepGoingRef} type="button" className="secondary" onClick={keepGoing}>Keep going</button>
-              <button type="button" className="danger-button" onClick={() => void finish()} disabled={finishing}>Give up</button>
-            </div>
-          ) : (
-            <>
-              <Link to="/recall" className="text-button">Pause & leave</Link>
+          <label className="sr-only" htmlFor="recall-input">Type a {noun(active.kind, 1)}</label>
+          <input id="recall-input" ref={inputRef} className={`recall-input typing-input ${shaking ? "is-shaking" : ""}`} onAnimationEnd={() => setShaking(false)}
+            value={text} onChange={onChange} onKeyDown={onKeyDown} disabled={finishing}
+            placeholder={active.kind === "countries" ? "Type a country…" : "Type a capital…"}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="done" maxLength={120} />
+          <p className={`recall-hint typing-hint ${hint ? `is-${hint.tone}` : ""}`} role="status" aria-live="polite">
+            {hint?.text ?? "Accepted as you type – press Enter to accept a name that could still grow (Niger → Nigeria)."}
+          </p>
+          <div className="recall-console-actions typing-actions">
+            {confirmGiveUp ? (
+              <div
+                className="recall-confirm"
+                role="group"
+                aria-label="Give up?"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") { event.preventDefault(); keepGoing(); }
+                }}
+              >
+                <span className="muted text-sm">Reveal the missing {noun(active.kind)} and end the round?</span>
+                <button ref={keepGoingRef} type="button" className="secondary" onClick={keepGoing}>Keep going</button>
+                <button type="button" className="danger-button" onClick={() => void finish()} disabled={finishing}>Give up</button>
+              </div>
+            ) : (
               <button type="button" className="secondary" onClick={() => prefs.confirmGiveUp ? setConfirmGiveUp(true) : void finish()}>Give up</button>
-            </>
-          )}
-        </div>
-      </section>
+            )}
+          </div>
+        </section>
 
-      <section className="recall-board" aria-label={`Your ${noun(active.kind)}`}>
-        {groups.map(group => {
-          const groupFound = group.entries.filter(entry => found.has(entry.position)).length;
-          return (
-            <div key={group.name || "all"} className="card recall-group">
-              {group.name && groups.length > 1 && (
-                <h2 className="recall-group-title">{group.name}<span>{groupFound}/{group.entries.length}</span></h2>
-              )}
-              <ul className={active.kind === "countries" ? "recall-slots" : "recall-capital-list"}>
-                {group.entries.map(entry => {
-                  const hit = found.get(entry.position);
-                  if (active.kind === "countries") return (
-                    <li key={entry.position} className={`recall-slot ${hit ? "is-found" : ""}`}>
-                      {hit ? <><Flag alpha2={hit.alpha2} /><span>{hit.name ?? hit.matched}</span><LangTag lang={hit.lang} /></> : <span className="sr-only">Not found yet</span>}
-                    </li>
-                  );
-                  return (
-                    <li key={entry.position} className={`recall-capital ${hit ? "is-found" : ""}`}>
-                      <Flag alpha2={entry.alpha2} />
-                      <span className="recall-capital-country">{entry.prompt}</span>
-                      <span className="recall-capital-answer">{hit ? <>{hit.name ?? hit.matched}<LangTag lang={hit.lang} /></> : <span aria-label="Not found yet">?</span>}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          );
-        })}
-      </section>
-    </div>
+        <section className="recall-board typing-board" aria-label={`Your ${noun(active.kind)}`}>
+          {groups.map(group => {
+            const groupFound = group.entries.filter(entry => found.has(entry.position)).length;
+            return (
+              <div key={group.name || "all"} className="card recall-group">
+                {group.name && groups.length > 1 && (
+                  <h2 className="recall-group-title">{group.name}<span className="num">{groupFound}/{group.entries.length}</span></h2>
+                )}
+                <ul className={active.kind === "countries" ? "recall-slots" : "recall-capital-list"}>
+                  {group.entries.map(entry => {
+                    const hit = found.get(entry.position);
+                    if (active.kind === "countries") return (
+                      <li key={entry.position} className={`recall-slot ${hit ? "is-found" : ""}`}>
+                        {hit ? <><Flag alpha2={hit.alpha2} /><span>{hit.name ?? hit.matched}</span><LangTag lang={hit.lang} /></> : <span className="sr-only">Not found yet</span>}
+                      </li>
+                    );
+                    return (
+                      <li key={entry.position} className={`recall-capital ${hit ? "is-found" : ""}`}>
+                        <Flag alpha2={entry.alpha2} />
+                        <span className="recall-capital-country">{entry.prompt}</span>
+                        <span className="recall-capital-answer">{hit ? <>{hit.name ?? hit.matched}<LangTag lang={hit.lang} /></> : <span aria-label="Not found yet">?</span>}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
+        </section>
+      </GameShell>
+      {leaving && (
+        <ConfirmDialog
+          id="recall-leave"
+          title="Leave this round?"
+          confirmLabel="Save and leave"
+          cancelLabel="Keep going"
+          onCancel={() => { setLeaving(false); window.setTimeout(() => inputRef.current?.focus(), 0); }}
+          onConfirm={() => navigate("/recall")}
+        >
+          {timed
+            ? "Your round is saved, but the clock keeps running on the server while you are away."
+            : "Your round is saved – resume it from the Recall page whenever you like."}
+        </ConfirmDialog>
+      )}
+    </>
   );
 }
 
@@ -468,10 +492,9 @@ function Results() {
   const done = session;
   const missed = done.entries.filter(entry => !entry.found);
   const hits = done.entries.filter(entry => entry.found);
-  const percent = recallPercent(done.found, done.total);
   const headline = done.endReason === "all_found" ? "Perfect recall!" : done.endReason === "time_up" ? "Time's up!" : "Round complete";
-  const badge = { new_best: "New personal best", first_run: "First result for this set", not_best: done.best ? `Best: ${done.best.found}/${done.best.total} in ${formatClock(done.best.elapsedMs)}` : null, unranked: "Practice round – not ranked" }[done.badge ?? "unranked"];
-  const ring = { background: `conic-gradient(rgb(var(--c-mint)) ${percent * 3.6}deg, rgb(var(--c-line) / .18) 0deg)` };
+  const ranked = done.ranked !== false && done.badge !== "unranked" && !done.size;
+  const previousBest = done.badge === "not_best" && done.best ? done.best.found : null;
 
   async function again() {
     setBusy(true); setMessage("");
@@ -484,62 +507,75 @@ function Results() {
 
   const list = tab === "missed" ? missed : hits;
   return (
-    <div className="mode-shell">
-      <section className={`card recall-result-hero ${done.badge === "new_best" ? "is-best" : ""}`}>
-        <div className="recall-ring" style={ring} role="img" aria-label={`${percent} percent`}>
-          <div><strong>{percent}%</strong><span>{done.found}/{done.total}</span></div>
-        </div>
-        <div className="recall-result-text">
-          <p className="eyebrow">{setTitle(done.kind, done.scope, done.region)}</p>
-          <h1 className="heading mt-2" tabIndex={-1}>{headline}</h1>
-          <p className="muted mt-2">
-            You named <strong className="text-paper">{done.found}</strong> of {done.total} {noun(done.kind, done.total)} in{" "}
-            <strong className="text-paper">{formatClock(done.elapsedMs ?? 0)}</strong>
-            {done.timeLimitSeconds ? ` (limit ${done.timeLimitSeconds / 60} min)` : ""}.
-          </p>
-          {badge && <p className={`recall-badge ${done.badge === "new_best" ? "is-best" : ""}`}>{done.badge === "new_best" ? "★ " : ""}{badge}</p>}
-          <RoundTags pool={done.pool} picks={done.selectedCount} sample={done.size} limit={done.timeLimitSeconds} />
-          <div className="recall-result-actions">
-            <button className="primary" onClick={() => void again()} disabled={busy}>{busy ? "Preparing…" : "Play again"}</button>
-            <Link className="secondary" to={setupUrl("recall", { mode: done.kind, scope: done.scope, region: done.region, pool: done.pool ?? "all",
-              picks: done.selectedCodes ?? [], size: done.size, limit: done.timeLimitSeconds })}>Change settings</Link>
-          </div>
-          <ErrorBox message={message} />
-        </div>
-      </section>
-
-      <section className="card mt-5">
-        <ResultTabs
-          tab={tab}
-          onChange={setTab}
-          labels={{ missed: `Missed · ${missed.length}`, found: `Found · ${hits.length}` }}
-        />
-        <div
-          id={tabPanelId}
-          role="tabpanel"
-          aria-labelledby={tabId(tab)}
-          tabIndex={0}
-          className="recall-tabpanel"
-        >
-          {list.length ? (
-            <ul className="recall-result-list">
-              {list.map(entry => (
-                <li key={entry.position} className={entry.found ? "is-found" : "is-missed"}>
-                  <Flag alpha2={entry.alpha2} />
-                  <div>
-                    <p className="font-semibold">{entry.name}</p>
-                    <p className="muted text-sm">
-                      {done.kind === "capitals" ? entry.prompt : entry.region}
-                      {entry.found && entry.matched && normalizeRecall(entry.matched) !== normalizeRecall(entry.name ?? "") ? ` · you typed “${entry.matched}”` : ""}
-                    </p>
-                  </div>
-                  <LangTag lang={entry.lang} />
-                </li>
-              ))}
-            </ul>
-          ) : <p className="muted mt-4">{tab === "missed" ? "Nothing missed – every single one!" : "No answers this time."}</p>}
-        </div>
-      </section>
+    <div className="mode-shell typing-results">
+      <ResultsScreen
+        game="recall"
+        headline={<>{headline} <span className="muted">· {setTitle(done.kind, done.scope, done.region)}</span></>}
+        score={done.found}
+        scoreLabel={`of ${done.total} named`}
+        correct={done.found}
+        total={done.total}
+        incorrect={0}
+        incorrectLabel={null}
+        skippedLabel="Missed"
+        skipped={missed.length}
+        timeMs={done.elapsedMs ?? 0}
+        ranked={ranked}
+        newBest={done.badge === "new_best"}
+        previousBest={previousBest}
+        extra={done.timeLimitSeconds ? [{ label: "Time limit", value: `${done.timeLimitSeconds / 60} min`, icon: "hourglass" }] : []}
+        onPlayAgain={() => void again()}
+        playAgainBusy={busy}
+        secondary={
+          <Link className="secondary" to={setupUrl("recall", { mode: done.kind, scope: done.scope, region: done.region, pool: done.pool ?? "all",
+            picks: done.selectedCodes ?? [], size: done.size, limit: done.timeLimitSeconds })}>Change settings</Link>
+        }
+        review={
+          <section className="card typing-review" aria-labelledby="recall-review-title">
+            <h2 id="recall-review-title" className="typing-review-title">Your answers</h2>
+            <ResultTabs
+              tab={tab}
+              onChange={setTab}
+              labels={{ missed: `Missed · ${missed.length}`, found: `Found · ${hits.length}` }}
+            />
+            <div
+              id={tabPanelId}
+              role="tabpanel"
+              aria-labelledby={tabId(tab)}
+              tabIndex={0}
+              className="recall-tabpanel"
+            >
+              {list.length ? (
+                <ul className="recall-result-list">
+                  {list.map(entry => (
+                    <li key={entry.position} className={entry.found ? "is-found" : "is-missed"}>
+                      <Flag alpha2={entry.alpha2} />
+                      <div>
+                        <p className="font-semibold">{entry.name}</p>
+                        <p className="muted text-sm">
+                          {done.kind === "capitals" ? entry.prompt : entry.region}
+                          {entry.found && entry.matched && normalizeRecall(entry.matched) !== normalizeRecall(entry.name ?? "") ? ` · you typed “${entry.matched}”` : ""}
+                        </p>
+                      </div>
+                      <LangTag lang={entry.lang} />
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="muted mt-4">{tab === "missed" ? "Nothing missed – every single one!" : "No answers this time."}</p>}
+            </div>
+          </section>
+        }
+      >
+        <p className="typing-result-line">
+          You named <strong className="num">{done.found}</strong> of {done.total} {noun(done.kind, done.total)} in{" "}
+          <strong className="num">{formatClock(done.elapsedMs ?? 0)}</strong>
+          {done.timeLimitSeconds ? ` (limit ${done.timeLimitSeconds / 60} min)` : ""}.
+          {done.badge === "first_run" && <span className="muted"> First result for this set – your best to beat.</span>}
+        </p>
+        <RoundTags pool={done.pool} picks={done.selectedCount} sample={done.size} limit={done.timeLimitSeconds} />
+        <XpEarned xpGained={done.xpGained} xpDetails={done.xpDetails} noXpReason={roundNoXpReason(done)} />
+        <ErrorBox message={message} />
+      </ResultsScreen>
     </div>
   );
 }

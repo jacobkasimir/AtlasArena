@@ -24,9 +24,9 @@ import {
   StatTile,
   StatusMessage,
   StreakMeter,
-  XP_PER_LEVEL,
   useCountUp,
 } from "@phone/ui";
+import { levelProgress } from "@shared/progression";
 import { AccountScreen, EditProfileScreen } from "./account-data";
 import { LoadError, readableError } from "./helpers";
 import { AchievementsScreen, StatisticsScreen } from "./stats";
@@ -188,25 +188,28 @@ function ProfileOverview({ leaderboard = false }: { leaderboard?: boolean }) {
 
 /** Level progress from the server's XP total (fills once on show; static under reduced motion). */
 function LevelBar({ xp }: { xp: number }) {
-  const playerLevel = level(xp);
-  const inLevel = Math.max(0, xp) % XP_PER_LEVEL;
-  const shown = useCountUp((inLevel / XP_PER_LEVEL) * 100, { durationMs: 900, delayMs: 150 });
+  // Curve from src/progression.ts: every level needs more XP than the one before.
+  const progress = levelProgress(xp);
+  const playerLevel = progress.level;
+  const inLevel = progress.xpIntoLevel;
+  const levelXp = progress.xpForLevel;
+  const shown = useCountUp(progress.isMaxLevel ? 100 : (inLevel / levelXp) * 100, { durationMs: 900, delayMs: 150 });
   return (
     <div className="ph-xp">
       <div className="ph-xp-line">
         <strong>Level {playerLevel}</strong>
         <span>
-          {(XP_PER_LEVEL - inLevel).toLocaleString("en-US")} XP to level {playerLevel + 1}
+          {progress.xpToNext.toLocaleString("en-US")} XP to level {playerLevel + 1}
         </span>
       </div>
       <div
         className="ph-xp-track"
         role="progressbar"
-        aria-label={`Level ${playerLevel}: ${inLevel} of ${XP_PER_LEVEL} XP to level ${playerLevel + 1}`}
+        aria-label={`Level ${playerLevel}: ${inLevel} of ${levelXp} XP to level ${playerLevel + 1}`}
         aria-valuemin={0}
-        aria-valuemax={XP_PER_LEVEL}
+        aria-valuemax={levelXp}
         aria-valuenow={inLevel}
-        aria-valuetext={`${inLevel} of ${XP_PER_LEVEL} XP`}
+        aria-valuetext={`${inLevel} of ${levelXp} XP`}
       >
         <div className="ph-xp-fill" style={{ width: `${shown}%` }} />
       </div>

@@ -17,6 +17,7 @@ import type { GameStats, PersonalBest } from "@shared/game-setup";
 import type { IconName, Tone } from "@shared/icons";
 import { modeNames as quizModeNames } from "@shared/quiz-meta";
 import { paths } from "@phone/shell/paths";
+import { levelProgress as progressFor } from "@shared/progression";
 
 /** One optional part of the Home data. */
 export type Part<T> =
@@ -66,9 +67,6 @@ export const setupPath: Record<GameKey, string> = {
   recall: paths.recall,
   elimination: paths.elimination,
 };
-
-/** XP per level, as in the desktop Hub. */
-export const XP_PER_LEVEL = 500;
 
 export function isOnlineOnly(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -243,11 +241,10 @@ export function primaryAction(data: HomeData): PrimaryAction {
   return { kind: "link", label: "Play", to: paths.games };
 }
 
-/** Level progress from the server's XP total (display only: the server owns XP). */
+/** Level progress from the server's XP total (display only: the server owns XP; curve from src/progression.ts). */
 export function levelProgress(xp: number) {
-  const total = Math.max(0, Math.floor(xp || 0));
-  const inLevel = total % XP_PER_LEVEL;
-  return { level: 1 + Math.floor(total / XP_PER_LEVEL), inLevel, toNext: XP_PER_LEVEL - inLevel };
+  const progress = progressFor(xp || 0);
+  return { level: progress.level, inLevel: progress.xpIntoLevel, toNext: progress.xpToNext, levelXp: progress.xpForLevel };
 }
 
 /* ---------- Next goal ---------- */

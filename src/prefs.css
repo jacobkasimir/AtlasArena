@@ -101,6 +101,10 @@ html[data-focus="always"] :focus:not(h1):not(h2):not(main):not([role="dialog"]) 
 .settings-section-head p { margin-top: .1rem; }
 .setting-row.is-stacked { flex-direction: column; align-items: stretch; gap: .65rem; }
 .setting-row.is-disabled { opacity: .55; }
+/* Phones: a row with a segmented choice stacks, so the label keeps the full width and the options wrap. */
+@media (max-width: 520px) {
+  .setting-row:has(> .segmented) { flex-direction: column; align-items: stretch; gap: .65rem; }
+}
 .segmented { display: inline-flex; flex-wrap: wrap; gap: .3rem; padding: .25rem; border: 1px solid rgb(var(--c-line) / .22); border-radius: .85rem; background: rgb(var(--c-bg) / .5); }
 .segmented button { min-height: 36px; padding: .35rem .8rem; border-radius: .6rem; color: rgb(var(--c-muted)); font-size: .82rem; font-weight: 700; }
 .segmented button:hover { color: rgb(var(--c-text)); }

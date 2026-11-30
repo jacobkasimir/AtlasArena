@@ -106,8 +106,8 @@ describe("phone Profile", () => {
   it("shows the player card with level, XP and rank", async () => {
     renderAt("/profile");
     expect(await screen.findByText("Mia")).toBeInTheDocument();
-    expect(screen.getByText(/Level 3 · 1,240 XP/)).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: /Level 3: 240 of 500 XP/ })).toBeInTheDocument();
+    expect(screen.getByText(/Level 8 · 1,240 XP/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /Level 8: 50 of 330 XP/ })).toBeInTheDocument();
     expect(await screen.findByText("#1")).toBeInTheDocument();
   });
 

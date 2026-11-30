@@ -161,9 +161,14 @@ function desktopToPhone(input: string): MappedPath | null {
   const pathname = clean(input);
   if (desktopOnly.some((prefix) => under(pathname, prefix))) return null;
   if (pathname === "/" || pathname === "/home") return { path: "/", exact: true };
-  for (const simple of ["/quiz", "/profile", "/settings", "/onboarding"]) {
+  for (const simple of ["/quiz", "/games", "/profile", "/settings", "/onboarding"]) {
     if (pathname === simple) return { path: simple, exact: true };
   }
+  // Desktop pages that live inside the phone profile.
+  if (pathname === "/statistics") return { path: "/profile/statistics", exact: true };
+  if (pathname === "/achievements") return { path: "/profile/achievements", exact: true };
+  // Challenges has no phone page (daily challenge sits on the phone home).
+  if (pathname === "/challenges") return { path: "/", exact: false };
   let match = pathname.match(new RegExp(`^/(play|results)/${ID}$`));
   if (match) return { path: `/quiz/${match[1]}/${match[2]}`, exact: true };
   for (const game of games) {
@@ -179,10 +184,14 @@ function desktopToPhone(input: string): MappedPath | null {
 /** Phone path (inside /phone) → desktop path. Every phone screen has a desktop counterpart. */
 function phoneToDesktop(input: string): MappedPath {
   const pathname = clean(input);
-  if (pathname === "/" || pathname === "/games") return { path: "/home", exact: true };
+  if (pathname === "/") return { path: "/home", exact: true };
+  if (pathname === "/games") return { path: "/games", exact: true };
   if (pathname === "/welcome") return { path: "/", exact: true };
   if (pathname === "/sign-in") return { path: "/auth", exact: true };
   if (pathname === "/onboarding") return { path: "/onboarding", exact: true };
+  if (pathname === "/profile/statistics") return { path: "/statistics", exact: true };
+  if (pathname === "/profile/achievements") return { path: "/achievements", exact: true };
+  if (pathname === "/profile/leaderboard") return { path: "/challenges", exact: false };
   if (under(pathname, "/profile")) return { path: "/profile", exact: pathname === "/profile" };
   if (under(pathname, "/settings")) return { path: "/settings", exact: pathname === "/settings" };
   if (under(pathname, "/quiz")) {

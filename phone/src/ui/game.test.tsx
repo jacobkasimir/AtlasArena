@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { level } from "@shared/domain";
+import { totalXpForLevel } from "@shared/progression";
 import { reloadPrefs, setPref } from "@shared/prefs";
 import {
   ComboToast,
@@ -11,7 +12,6 @@ import {
   SegmentedControl,
   StreakMeter,
   TimerBar,
-  XP_PER_LEVEL,
   feelPattern,
   medalTier,
   resetFeelCooldowns,
@@ -104,9 +104,10 @@ describe("medal tiers", () => {
     expect(medalTier(0, 0)).toBe("none");
   });
 
-  it("XP_PER_LEVEL matches the shared level()", () => {
-    expect(level(XP_PER_LEVEL - 1)).toBe(1);
-    expect(level(XP_PER_LEVEL)).toBe(2);
+  it("uses the shared level curve (src/progression.ts)", () => {
+    expect(level(totalXpForLevel(2) - 1)).toBe(1);
+    expect(level(totalXpForLevel(2))).toBe(2);
+    expect(level(totalXpForLevel(10))).toBe(10);
   });
 });
 
@@ -147,14 +148,23 @@ describe("ResultHero", () => {
   });
 
   it("fills the XP bar and celebrates a level-up once", () => {
-    const { rerender } = hero({ correct: 4, xpGained: 120, xpTotal: XP_PER_LEVEL + 20 });
+    const { rerender } = hero({ correct: 4, xpGained: 120, xpTotal: totalXpForLevel(2) + 20 });
     expect(screen.getByText("+120 XP")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Level up! You reached level 2.");
     expect(screen.getByRole("progressbar", { name: "Level 2 progress" })).toHaveAttribute("aria-valuenow", "20");
     expect(vibrate).toHaveBeenCalledTimes(1);
     expect(vibrate).toHaveBeenCalledWith(feelPattern("levelUp"));
-    rerender(<ResultHero headline="Great round!" tone="flags" icon="flag" score={420} correct={4} total={10} ranked xpGained={120} xpTotal={XP_PER_LEVEL + 20} />);
+    rerender(<ResultHero headline="Great round!" tone="flags" icon="flag" score={420} correct={4} total={10} ranked xpGained={120} xpTotal={totalXpForLevel(2) + 20} />);
     expect(vibrate).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a plain +N XP line when only the earned XP is known (no total, no bar)", () => {
+    const { unmount } = hero({ xpEarned: 22 });
+    expect(screen.getByTestId("ph-xp-gained")).toHaveTextContent("+22 XP");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    unmount();
+    hero({ xpGained: 22 });
+    expect(screen.queryByText("+22 XP")).toBeNull();
   });
 
   it("uses the reward feedback for gold, complete otherwise, and none when asked", () => {
@@ -162,7 +172,7 @@ describe("ResultHero", () => {
     expect(vibrate).toHaveBeenLastCalledWith(feelPattern("reward"));
     first.unmount();
     resetFeelCooldowns();
-    const second = hero({ correct: 3, xpGained: 10, xpTotal: 50 });
+    const second = hero({ correct: 3, xpGained: 10, xpTotal: 30 });
     expect(vibrate).toHaveBeenLastCalledWith(feelPattern("complete"));
     expect(screen.queryByRole("status")).toBeNull();
     second.unmount();

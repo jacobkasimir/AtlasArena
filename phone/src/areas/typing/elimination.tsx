@@ -959,6 +959,7 @@ function Results() {
         timeMs={timeMs}
         ranked={!done.hinted}
         unrankedLabel="Hinted · not ranked"
+        xpEarned={done.xpGained ?? null}
       >
         <div className="ph-typing-hero-extra">
           <p className="ph-typing-eyebrow">{puzzleLabel(done)}</p>

@@ -1,11 +1,13 @@
-import { Icon, IconTile } from "./icons";
+// Atlas Quiz: setup (mode cards, difficulty, topic, resume), the game inside GameShell and the results screen.
+// The server decides correctness, score, streak, XP and the timed deadline; this file only displays them.
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { GuestSessionRecovery } from "./Auth";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { EditQuestionButton } from "./QuestionEditor";
 import { track } from "./analytics";
-import { api } from "./api";
-import { ErrorBox, Feedback, Loading, useLoad } from "./components";
+import { api, isDemo } from "./api";
+import { ErrorBox, Loading, useLoad } from "./components";
 import {
   Difficulty,
   Mode,
@@ -19,34 +21,27 @@ import {
   modes,
   setsNewPersonalBest,
 } from "./domain";
-import {
-  CALM_QUESTION_MS,
-  autoContinueMs,
-  haptic,
-  isIOS,
-  loadSetup,
-  oneOf,
-  saveSetup,
-  showCountdown,
-  useLeaveGuard,
-  usePrefs,
-} from "./prefs";
+import { IconTile } from "./icons";
+import { autoContinueMs, haptic, isIOS, loadSetup, oneOf, saveSetup, useLeaveGuard, usePrefs } from "./prefs";
 import { cue } from "./sound";
 import { hasModifier, isContinueKey, isTypingTarget, modalOpen, numberKeyIndex } from "./keys";
-import { useModalDialog } from "./useDialog";
-import { accuracy, modeDescriptions, modeIcons, modeNames } from "./quiz-meta";
 import {
-  AutoContinueBar,
-  Chips,
-  ModePage,
-  OptionCards,
-  ResumeList,
-  SetupForm,
-  SideCard,
-  StartBar,
-  Step,
-  StreakBadge,
-} from "./setup-ui";
+  accuracy,
+  averageSeconds,
+  difficultyLabel,
+  modeCardTitles,
+  modeDescriptions,
+  modeFacts,
+  modeIcons,
+  modeNames,
+} from "./quiz-meta";
+import { AutoContinueBar, Chips, ModePage, ResumeList, SetupForm, SideCard, StartBar, Step } from "./setup-ui";
+import { AnswerCard, FeedbackBanner, GameShell, ResultsScreen, ReviewList, type AnswerState, type ReviewItem } from "./ui";
+import "./styles/quiz.css";
+
+/** Length of a timed round on the server (arena_start sets the deadline 60 s after the start). */
+const TIMED_ROUND_MS = 60_000;
+const ENDLESS_LIVES = 3;
 
 /** True for signed-in admins; the server checks again on every admin call. */
 function useIsAdmin() {
@@ -56,8 +51,64 @@ function useIsAdmin() {
 
 function accuracyLine(correct: number, incorrect: number) {
   const total = correct + incorrect;
+  if (incorrect === 0 && correct > 0) return "Flawless!";
   const share = total ? correct / total : 0;
   return share >= 0.8 ? "Great run!" : share >= 0.5 ? "Solid run." : total ? "Keep practising." : "Run complete.";
+}
+
+export function friendlyQuizError(message: string) {
+  if (/not enough|insufficient|empty|no eligible|pool/i.test(message))
+    return "There aren't enough questions for that combination yet. Try another difficulty or topic.";
+  return message;
+}
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Setup                                                                                            */
+/* ------------------------------------------------------------------------------------------------ */
+
+function ModeChoice({
+  value,
+  onChange,
+  best,
+}: {
+  value: Mode;
+  onChange: (mode: Mode) => void;
+  best: Partial<Record<Mode, number>> | undefined;
+}) {
+  return (
+    <div className="quiz-mode-grid tone-quiz">
+      {modes.map((m) => {
+        const checked = value === m;
+        const bestScore = m !== "practice" ? best?.[m] : undefined;
+        return (
+          <label key={m} className="quiz-mode-card" data-checked={checked || undefined}>
+            <input
+              className="quiz-mode-input"
+              type="radio"
+              name="mode"
+              value={m}
+              checked={checked}
+              onChange={() => onChange(m)}
+            />
+            <span className="quiz-mode-top">
+              <IconTile name={modeIcons[m]} tone="quiz" />
+              {checked && <span className="quiz-mode-selected">Selected</span>}
+            </span>
+            <span className="quiz-mode-title">{modeCardTitles[m]}</span>
+            <span className="quiz-mode-text">{modeDescriptions[m]}</span>
+            <span className="quiz-mode-facts">
+              {modeFacts[m].map((fact) => (
+                <span key={fact}>{fact}</span>
+              ))}
+            </span>
+            <span className="quiz-mode-best">
+              {m === "practice" ? "Practice rounds never set a best" : `Best: ${bestScore != null ? bestScore.toLocaleString("en-US") : "—"}`}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
 }
 
 export function QuizSetup() {
@@ -108,14 +159,18 @@ export function QuizSetup() {
   const unfinished =
     data?.sessions.filter((s) => s.status === "awaiting_answer" || s.status === "showing_feedback") ?? [];
   // Published question counts per topic, difficulty and type (null until loaded or when unavailable).
+  // Same filter as arena_start: endless draws from the chosen tier and above, classic only from multiple choice.
   const rows = Array.isArray(catalog.data) ? catalog.data : null;
   const needed = mode === "classic" ? 10 : mode === "practice" ? questionCount : 1;
   const available = (topic: string, level: Difficulty) =>
     rows
       ? rows
-          .filter((row) => (topic === "all" || row.topic === topic)
-            && (mode === "endless" ? rank(row.difficulty) >= rank(level) : row.difficulty === level)
-            && (mode !== "classic" || row.kind === "mc"))
+          .filter(
+            (row) =>
+              (topic === "all" || row.topic === topic) &&
+              (mode === "endless" ? rank(row.difficulty) >= rank(level) : row.difficulty === level) &&
+              (mode !== "classic" || row.kind === "mc"),
+          )
           .reduce((sum, row) => sum + row.count, 0)
       : null;
   const enough = (topic: string, level: Difficulty) => {
@@ -126,7 +181,7 @@ export function QuizSetup() {
     mode === "timed"
       ? { count: 60, unit: "seconds" }
       : mode === "endless"
-        ? { count: 3, unit: "lives" }
+        ? { count: ENDLESS_LIVES, unit: "lives" }
         : { count: questionCount, unit: "questions" };
   const side = (
     <>
@@ -136,7 +191,7 @@ export function QuizSetup() {
           items={unfinished.map((s) => ({
             id: s.id,
             title: modeNames[s.mode],
-            detail: `${s.difficulty} · ${s.correct + s.incorrect} answered · ${s.score} pts`,
+            detail: `${difficultyLabel(s.difficulty)} · ${s.correct + s.incorrect} answered · ${s.score} pts`,
             to: "/play/" + s.id,
             done: s.correct + s.incorrect,
             total: s.mode === "classic" || s.mode === "practice" ? 10 : s.correct + s.incorrect,
@@ -148,18 +203,18 @@ export function QuizSetup() {
           <ul className="side-list">
             <li>
               <span className="muted">Games finished</span>
-              <strong>{data.totals.games}</strong>
+              <strong className="num">{data.totals.games}</strong>
             </li>
             <li>
               <span className="muted">Accuracy</span>
-              <strong>{accuracy(data.totals.correct, data.totals.incorrect)}</strong>
+              <strong className="num">{accuracy(data.totals.correct, data.totals.incorrect)}</strong>
             </li>
             {modes
               .filter((m) => m !== "practice")
               .map((m) => (
                 <li key={m}>
                   <span className="muted">{modeNames[m]} best</span>
-                  <strong>{data.best[m]?.toLocaleString() ?? "—"}</strong>
+                  <strong className="num">{data.best[m]?.toLocaleString("en-US") ?? "—"}</strong>
                 </li>
               ))}
           </ul>
@@ -172,27 +227,14 @@ export function QuizSetup() {
     <ModePage
       eyebrow="Atlas Quiz"
       title="Ready for a round?"
-      intro="Four ways to play, four difficulty tiers and a topic of your choice."
+      intro="Pick a mode, a difficulty and a topic. Your last setup is remembered on this device."
       side={side}
     >
       <SetupForm onSubmit={start}>
         <ErrorBox message={loadError} retry={reload} />
         {loadError.includes("AUTH_REQUIRED") && <GuestSessionRecovery retry={reload} />}
         <Step n={1} title="Choose a mode">
-          <OptionCards
-            value={mode}
-            onChange={setMode}
-            options={modes.map((m) => ({
-              value: m,
-              icon: <IconTile name={modeIcons[m]} tone="quiz" />,
-              title: modeNames[m],
-              text: modeDescriptions[m],
-              footer:
-                m !== "practice" && data?.best[m] != null ? (
-                  <span>Best: {data.best[m]!.toLocaleString()}</span>
-                ) : undefined,
-            }))}
-          />
+          <ModeChoice value={mode} onChange={setMode} best={data?.best} />
         </Step>
         <Step
           n={2}
@@ -206,7 +248,7 @@ export function QuizSetup() {
               onChange={setDifficulty}
               options={difficulties.map((d) => ({
                 value: d,
-                label: d[0].toUpperCase() + d.slice(1),
+                label: difficultyLabel(d),
                 count: available(category, d) ?? undefined,
                 disabled: !enough(category, d) && d !== difficulty,
               }))}
@@ -216,7 +258,11 @@ export function QuizSetup() {
         <Step
           n={3}
           title="Topic"
-          hint={rows && !country ? `Numbers show the published questions for this mode and difficulty${needed > 1 ? ` – a round needs ${needed}` : ""}.` : undefined}
+          hint={
+            rows && !country
+              ? `Numbers show the published questions for this mode and difficulty${needed > 1 ? ` – a round needs ${needed}` : ""}.`
+              : undefined
+          }
         >
           <Chips
             label="Topic"
@@ -228,7 +274,7 @@ export function QuizSetup() {
                 .filter((c) => !rows || c === category || rows.some((row) => row.topic === c))
                 .map((c) => ({
                   value: c,
-                  label: c[0].toUpperCase() + c.slice(1),
+                  label: difficultyLabel(c),
                   count: available(c, difficulty) ?? undefined,
                   disabled: !enough(c, difficulty) && c !== category,
                 })),
@@ -249,7 +295,7 @@ export function QuizSetup() {
           busy={pending}
           disabled={!!loadError || (!country && !enough(category, difficulty))}
           label="Start game"
-          summary={`${modeNames[mode]} · ${difficulty} · ${category === "all" ? "all topics" : category}${mode === "practice" ? " · no XP" : ""}`}
+          summary={`${modeNames[mode]} · ${difficultyLabel(difficulty)} · ${category === "all" ? "all topics" : category}`}
         />
         {!country && !enough(category, difficulty) && (
           <p className="muted" role="status">
@@ -262,20 +308,29 @@ export function QuizSetup() {
   );
 }
 
-function friendlyQuizError(message: string) {
-  if (/not enough|insufficient|empty|no eligible|pool/i.test(message))
-    return "There aren't enough questions for that combination yet. Try another difficulty or topic.";
-  return message;
+/* ------------------------------------------------------------------------------------------------ */
+/* Game                                                                                             */
+/* ------------------------------------------------------------------------------------------------ */
+
+function answerState(view: View, label: string): AnswerState {
+  if (view.status !== "showing_feedback" || !view.feedback) return "idle";
+  if (label === view.feedback.correctAnswer) return view.feedback.correct ? "correct" : "missed";
+  if (label === view.feedback.chosen && !view.feedback.correct) return "wrong";
+  return "idle";
 }
 
-function Stat({ title, value }: { title: string; value: string | number }) {
-  return (
-    <div className="card stat-card p-4">
-      <p className="muted text-xs sm:text-sm">{title}</p>
-      <p className="text-xl sm:text-3xl font-black mt-2">{value}</p>
-    </div>
-  );
+/**
+ * Milliseconds left in a timed run, from the server deadline and the server clock offset.
+ * While feedback is open the server pauses the clock (arena_next moves the deadline forward by the time spent on
+ * feedback), so the bar freezes at the value the server had when it accepted the answer.
+ */
+export function timedRemaining(view: Pick<View, "deadline" | "status" | "serverNow">, now: number, offset: number) {
+  if (!view.deadline) return null;
+  const deadline = Date.parse(view.deadline);
+  if (view.status === "showing_feedback") return Math.max(0, deadline - Date.parse(view.serverNow));
+  return Math.max(0, deadline - now - offset);
 }
+
 export function Game() {
   const { id = "" } = useParams();
   const isAdmin = useIsAdmin();
@@ -283,19 +338,18 @@ export function Game() {
   const [view, setView] = useState<View>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [dialog, setDialog] = useState<"leave" | "delete" | null>(null);
   const [deletePending, setDeletePending] = useState(false);
-  const leaveDialogRef = useRef<HTMLElement>(null);
   const promptRef = useRef<HTMLHeadingElement>(null);
   const pendingRef = useRef(false);
   const offset = useRef(0);
   const [now, setNow] = useState(Date.now());
   const finalizedEvent = useRef(false);
   const prefs = usePrefs();
-  useLeaveGuard(Boolean(view && view.status !== "completed" && view.status !== "abandoned"));
   const lastFeedbackKey = useRef("");
   // The last answer finishes the run on the server; keep its feedback on screen until the player finishes the round.
   const [finalHold, setFinalHold] = useState<{ current: PlayableQuestion; feedback: Review } | null>(null);
+  useLeaveGuard(Boolean(view && view.status !== "completed" && view.status !== "abandoned"));
 
   function accept(v: View) {
     offset.current = Date.parse(v.serverNow) - Date.now();
@@ -326,32 +380,24 @@ export function Game() {
     return () => clearInterval(timer);
   }, []);
 
-  useModalDialog(leaveDialogOpen, leaveDialogRef, () => setLeaveDialogOpen(false), {
-    initialFocus: ".leave-run-cancel",
-    canClose: () => !deletePending,
-  });
-
   // While the final answer is held on screen, show the finished run as if it were still giving feedback.
   const shown: View | undefined =
     view && finalHold && view.status === "completed"
       ? { ...view, status: "showing_feedback", current: finalHold.current, feedback: finalHold.feedback }
       : view;
   const finalAnswer = Boolean(finalHold && view?.status === "completed");
+  const remaining = shown ? timedRemaining(shown, now, offset.current) : null;
+  const timeUp = remaining === 0 && shown?.status === "awaiting_answer";
 
-  // Timed runs pause at accepted answers while the player reads feedback.
-  const remaining =
-    shown?.deadline && shown.status !== "showing_feedback"
-      ? Math.max(0, Date.parse(shown.deadline) - now - offset.current)
-      : null;
-
+  // The server completes an expired timed run on its next call: ask until it says so.
   useEffect(() => {
-    if (view?.deadline && remaining === 0 && view.status !== "completed" && view.status !== "abandoned") {
+    if (view?.deadline && timeUp && view.status !== "completed" && view.status !== "abandoned") {
       void refresh();
       const retry = setInterval(() => void refresh(), 2000);
       return () => clearInterval(retry);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remaining === 0, view?.status, id]);
+  }, [timeUp, view?.status, id]);
 
   useEffect(() => {
     if (view?.status === "completed") {
@@ -382,7 +428,8 @@ export function Game() {
       const before = view.current;
       const next = kind === "answer" ? await api.answer(id, view.current!.id, option!) : await api.next(id);
       if (kind === "answer" && next.status === "completed" && before) {
-        const review = next.reviews.find((item) => item.questionId === before.id) ?? next.feedback ?? next.reviews.at(-1);
+        const review =
+          next.reviews.find((item) => item.questionId === before.id) ?? next.feedback ?? next.reviews.at(-1);
         if (review) setFinalHold({ current: before, feedback: review });
       }
       accept(next);
@@ -402,6 +449,7 @@ export function Game() {
       navigate("/home", { replace: true });
     } catch (e) {
       setError((e as Error).message);
+      setDialog(null);
     } finally {
       setDeletePending(false);
     }
@@ -411,6 +459,7 @@ export function Game() {
     if (finalAnswer) finishRound();
     else void action("next");
   }
+
   const feedbackKey = shown?.status === "showing_feedback" && shown.feedback ? `${shown.id}:${shown.answered}` : "";
   useEffect(() => {
     if (!feedbackKey || feedbackKey === lastFeedbackKey.current || !shown?.feedback) return;
@@ -425,22 +474,19 @@ export function Game() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoContinue, feedbackKey]);
-  useEffect(() => {
-    if (shown?.status === "completed") cue("complete");
-  }, [shown?.status]);
 
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (e.defaultPrevented || modalOpen() || isTypingTarget(e.target) || hasModifier(e)) return;
       const target = e.target as HTMLElement;
       if (shown?.status === "showing_feedback" && isContinueKey(e, prefs.continueKeys)) {
-        // Enter/Space on another control (link, admin edit, leave run) keeps its own meaning.
+        // Enter/Space on another control (link, admin edit, exit) keeps its own meaning.
         if (target.closest("a,button:not(.game-next-button),summary")) return;
         e.preventDefault();
         if (!pending && !e.repeat) continueOn();
         return;
       }
-      if (!prefs.numberKeys || e.repeat || shown?.status !== "awaiting_answer" || remaining === 0) return;
+      if (!prefs.numberKeys || e.repeat || shown?.status !== "awaiting_answer" || timeUp) return;
       const option = shown.current?.options[numberKeyIndex(e, shown.current.options.length)];
       if (option) {
         e.preventDefault();
@@ -467,294 +513,212 @@ export function Game() {
         <h1 tabIndex={-1} className="heading">
           This run was abandoned.
         </h1>
-        <Link className="primary mt-5" to="/home">
+        <Link className="primary mt-5" to="/quiz">
           Choose a new challenge
         </Link>
       </section>
     );
 
-  const questionNumber = Math.min(shown.answered + 1, shown.total);
-  const progressPercent = shown.total ? Math.min(100, (shown.answered / shown.total) * 100) : 0;
-  const remainingLives = Math.max(0, 3 - shown.stats.incorrect);
+  // "answered" already counts the current question while its feedback is on screen.
+  const currentNumber = shown.status === "showing_feedback" ? Math.max(1, shown.answered) : shown.answered + 1;
+  const questionNumber = Math.min(currentNumber, shown.total);
+  const remainingLives = Math.max(0, ENDLESS_LIVES - shown.stats.incorrect);
+  const feedback = shown.status === "showing_feedback" ? shown.feedback : null;
+  const level = shown.current?.difficulty ?? shown.difficulty;
+  const nextLabel = pending ? "Loading…" : finalAnswer ? "Finish round · See results →" : "Next question →";
+
   return (
-    <div className="game-shell">
-      <div className="game-topline">
-        <div>
-          <p className="eyebrow">
-            {modeNames[shown.mode]} ·{" "}
-            <span className={`game-difficulty-tag ${shown.current?.difficulty === "expert" ? "is-expert" : ""}`}>
-              {shown.current?.difficulty ?? shown.difficulty}
-            </span>
-          </p>
-          <p className="muted mt-1">
-            Question {questionNumber} of {shown.total}
-          </p>
-        </div>
-        <div className="game-topline-actions">
-          {isAdmin && shown.current && <EditQuestionButton key={shown.current.id} questionId={shown.current.id} />}
-          {!finalAnswer && (
-            <button className="secondary" disabled={pending} onClick={() => setLeaveDialogOpen(true)}>
-              Leave run
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="game-layout mt-5">
-        <div className="game-main">
-          {shown.current && (
-            <section
-              className={`card game-question map-grid ${shown.status === "showing_feedback" && shown.feedback?.correct ? "has-correct-answer" : ""} ${shown.status === "showing_feedback" && shown.feedback && !shown.feedback.correct ? "has-incorrect-answer" : ""}`}
-            >
-              <StreakBadge streak={shown.stats.streak} />
-              <h1 ref={promptRef} tabIndex={-1} className="game-prompt mt-6">
-                {shown.current.prompt}
-              </h1>
-              <div className="answer-grid grid gap-3 sm:grid-cols-2 mt-7">
-                {shown.current.options.map((o, i) => (
-                  <button
-                    key={o.id}
-                    className={`answer text-left ${
-                      shown.status === "showing_feedback" && shown.feedback
-                        ? o.label === shown.feedback.correctAnswer
-                          ? "is-correct"
-                          : o.label === shown.feedback.chosen && !shown.feedback.correct
-                            ? "is-wrong"
-                            : "is-dimmed"
-                        : ""
-                    }`}
-                    disabled={pending || shown.status !== "awaiting_answer" || remaining === 0}
-                    onClick={() => void action("answer", o.id)}
-                  >
-                    <span className="keycap" aria-hidden="true">
-                      {i + 1}
-                    </span>
-                    <span>{o.label}</span>
-                  </button>
-                ))}
-              </div>
-              {prefs.keyboardHints && prefs.numberKeys && (
-                <p className="keyboard-hint muted text-sm mt-5">
-                  <span className="keycap">1</span>–<span className="keycap">{Math.min(9, shown.current.options.length)}</span> to answer
-                </p>
-              )}
-            </section>
-          )}
-          <ErrorBox message={error} retry={refresh} />
-          {shown.feedback && prefs.keyboardHints && (
-            <p className="game-keyboard-hint muted text-sm mt-3">
-              Press <kbd>Enter</kbd>
-              {prefs.continueKeys === "enter-space" && (
-                <>
-                  {" "}
-                  or <kbd>Space</kbd>
-                </>
-              )}{" "}
-              {finalAnswer ? "to finish the round" : "for the next question"}
-            </p>
-          )}
-          {remaining === 0 && shown.status !== "completed" && (
-            <p className="game-notice mt-4" role="status">
-              Time is up. Confirming the final result…
-            </p>
-          )}
-        </div>
-        <aside className="game-sidebar" aria-label="Live run statistics and answer review">
-          <div className="game-live-stats">
-            <div>
-              <span>Score</span>
-              <strong>{shown.stats.score.toLocaleString()}</strong>
-            </div>
-            <div>
-              <span>Streak</span>
-              <strong>{shown.stats.streak}</strong>
-            </div>
-            <div>
-              <span>{shown.mode === "endless" ? "Lives" : "Progress"}</span>
-              {shown.mode === "endless" ? (
-                <strong className="game-hearts" aria-label={`${remainingLives} of 3 lives remaining`}>
-                  {[0, 1, 2].map((index) => (
-                    <svg
-                      key={index}
-                      className={index < remainingLives ? "is-alive" : "is-lost"}
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />
-                    </svg>
-                  ))}
-                </strong>
-              ) : (
-                <strong>{`${shown.answered}/${shown.total}`}</strong>
-              )}
-            </div>
-          </div>
-          {shown.total > 1 && (
-            <div className="game-progress-card">
-              <div className="game-progress-caption">
-                <span>Run progress</span>
-                <strong>{progressPercent}%</strong>
-              </div>
-              <div
-                className="game-progress"
-                role="progressbar"
-                aria-label="Question progress"
-                aria-valuemin={0}
-                aria-valuemax={shown.total}
-                aria-valuenow={shown.answered}
-              >
-                <span style={{ width: `${progressPercent}%` }} />
-              </div>
-            </div>
-          )}
-          {shown.deadline &&
-            (remaining !== null && !showCountdown(prefs, remaining, CALM_QUESTION_MS) ? (
-              <div className="game-stat timer-stat is-paused">
-                <span>Challenge timer</span>
-                <strong>Countdown shows for the last {CALM_QUESTION_MS / 1000}s</strong>
-              </div>
-            ) : remaining !== null ? (
-              <div className="game-stat timer-stat">
-                <div className="timer-label-row">
-                  <span>Time left</span>
-                  <strong>{Math.ceil(remaining / 1000)}s</strong>
-                </div>
-                <div
-                  className="timer-track mt-2"
-                  role="progressbar"
-                  aria-label="Time remaining"
-                  aria-valuemin={0}
-                  aria-valuemax={60}
-                  aria-valuenow={Math.ceil(remaining / 1000)}
-                >
-                  <span style={{ width: `${Math.max(0, (remaining / 60000) * 100)}%` }} />
-                </div>
-              </div>
-            ) : (
-              <div className="game-stat timer-stat is-paused">
-                <span>Challenge timer</span>
-                <strong>Paused while you review</strong>
-              </div>
-            ))}
-          {shown.feedback && (
-            <section className="game-review">
-              <div className="game-review-heading">
-                <span
-                  className={`game-result-mark ${shown.feedback.correct ? "is-correct" : "is-incorrect"}`}
-                  aria-hidden="true"
-                >
-                  {shown.feedback.correct ? "✓" : "×"}
-                </span>
-                <div>
-                  <p className="eyebrow">ANSWER REVIEW</p>
-                  <h2>{shown.feedback.correct ? "Correct" : "Not quite"}</h2>
-                </div>
-                <strong className="game-review-points">
-                  +{shown.feedback.points} <small>pts</small>
-                </strong>
-              </div>
-              <p className="game-correct-answer">
-                <span>Correct answer</span>
-                <strong>{shown.feedback.correctAnswer}</strong>
-              </p>
-              {!shown.feedback.correct && (
-                <p className="game-chosen-answer">
-                  <span>Your answer</span>
-                  {shown.feedback.chosen}
-                </p>
-              )}
-              <p className="game-review-explanation">{shown.feedback.explanation}</p>
-              <a className="game-review-source" href={shown.feedback.source} target="_blank" rel="noopener noreferrer">
-                Source reference <span aria-hidden="true">↗</span>
-              </a>
-              <button
-                autoFocus
-                className="primary game-next-button mt-3"
-                disabled={pending}
-                onClick={() => continueOn()}
-              >
-                {pending ? "Loading…" : finalAnswer ? "Finish round · See results →" : "Next question →"}
-              </button>
-              {autoContinue && !pending && <AutoContinueBar ms={autoContinueMs(prefs.autoContinueSpeed)} onSkip={() => continueOn()} />}
-            </section>
-          )}
-          {!shown.feedback && (
-            <div className="game-stats-footnote">
-              <span>Best streak</span>
-              <strong>{shown.stats.bestStreak}</strong>
-            </div>
-          )}
-        </aside>
-      </div>
-      {leaveDialogOpen && (
-        <div
-          className="leave-run-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !deletePending) setLeaveDialogOpen(false);
-          }}
-        >
+    <>
+      <GameShell
+        game="quiz"
+        className="quiz-game"
+        mode={modeNames[shown.mode]}
+        difficulty={difficultyLabel(level)}
+        titleLevel={2}
+        progress={
+          shown.mode === "endless"
+            ? undefined
+            : { done: shown.answered, total: shown.total, label: "Question progress" }
+        }
+        lives={shown.mode === "endless" ? { left: remainingLives, max: ENDLESS_LIVES } : undefined}
+        score={shown.stats.score.toLocaleString("en-US")}
+        streak={shown.stats.streak}
+        timer={
+          remaining !== null
+            ? {
+                msLeft: remaining,
+                totalMs: TIMED_ROUND_MS,
+                label: feedback ? "Paused while you review" : "Time left",
+                feedback: !feedback,
+              }
+            : undefined
+        }
+        actions={isAdmin && shown.current ? <EditQuestionButton key={shown.current.id} questionId={shown.current.id} /> : undefined}
+        onExit={finalAnswer ? undefined : () => setDialog("leave")}
+        exitLabel="Leave run"
+      >
+        {shown.current && (
           <section
-            ref={leaveDialogRef}
-            className="leave-run-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="leave-run-title"
-            aria-describedby="leave-run-description"
+            key={shown.current.id}
+            className="quiz-stage map-grid"
+            data-outcome={feedback ? (feedback.correct ? "correct" : "incorrect") : undefined}
           >
-            <span className="leave-run-symbol" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M12 3 3.5 7v5.5c0 4.2 3.6 7.3 8.5 8.5 4.9-1.2 8.5-4.3 8.5-8.5V7L12 3Z" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-            </span>
-            <p className="eyebrow">YOUR RUN · {modeNames[shown.mode]}</p>
-            <h2 id="leave-run-title">Leave this run?</h2>
-            <p id="leave-run-description" className="muted">
-              Save your progress to resume from Home later, or delete this run and its progress.
+            <p className="quiz-stage-meta">
+              {shown.mode === "endless" ? (
+                <span className="num">Question {currentNumber}</span>
+              ) : (
+                <span className="num">
+                  Question {questionNumber} of {shown.total}
+                </span>
+              )}
+              {level === "expert" && <span className="quiz-expert-tag">Expert</span>}
             </p>
-            {shown.deadline && (
-              <p className="leave-run-timer-note">This timed challenge keeps running while you are away.</p>
-            )}
-            {error && <ErrorBox message={error} />}
-            <div className="leave-run-actions">
-              <button
-                type="button"
-                className="secondary leave-run-cancel"
-                disabled={deletePending}
-                onClick={() => setLeaveDialogOpen(false)}
-              >
-                Continue playing
-              </button>
-              <button
-                type="button"
-                className="primary leave-run-save"
-                disabled={deletePending}
-                onClick={() => navigate("/home")}
-              >
-                Save for later <span aria-hidden="true">↗</span>
-              </button>
-              <button
-                type="button"
-                className="leave-run-delete"
-                disabled={deletePending}
-                onClick={() => void deleteCurrentRun()}
-              >
-                {deletePending ? (
-                  <>
-                    <span className="loading-indicator" aria-hidden="true" />
-                    Deleting…
-                  </>
-                ) : (
-                  <>
-                    Delete run <span aria-hidden="true">⌫</span>
-                  </>
-                )}
-              </button>
+            <h1 ref={promptRef} tabIndex={-1} className="game-prompt quiz-prompt">
+              {shown.current.prompt}
+            </h1>
+            <div className="quiz-answers">
+              {shown.current.options.map((o, i) => (
+                <AnswerCard
+                  key={o.id}
+                  index={i}
+                  label={o.label}
+                  keycap={prefs.numberKeys && i < 9 ? String(i + 1) : null}
+                  state={answerState(shown, o.label)}
+                  chosen={feedback ? o.label === feedback.chosen : false}
+                  disabled={pending || shown.status !== "awaiting_answer" || timeUp}
+                  onSelect={() => void action("answer", o.id)}
+                />
+              ))}
             </div>
+            {!feedback && prefs.keyboardHints && prefs.numberKeys && (
+              <p className="keyboard-hint muted text-sm">
+                <span className="keycap">1</span>–<span className="keycap">{Math.min(9, shown.current.options.length)}</span>{" "}
+                to answer
+              </p>
+            )}
+            {feedback && (
+              <FeedbackBanner
+                className="quiz-feedback"
+                outcome={feedback.correct ? "correct" : "incorrect"}
+                points={feedback.points}
+                correctAnswer={feedback.correctAnswer}
+                yourAnswer={feedback.chosen}
+                action={
+                  <>
+                    <button
+                      type="button"
+                      autoFocus
+                      className="primary btn-lg game-next-button"
+                      disabled={pending}
+                      onClick={() => continueOn()}
+                    >
+                      {nextLabel}
+                    </button>
+                    {autoContinue && !pending && (
+                      <AutoContinueBar ms={autoContinueMs(prefs.autoContinueSpeed)} onSkip={() => continueOn()} />
+                    )}
+                    {prefs.keyboardHints && (
+                      <p className="game-keyboard-hint muted text-sm">
+                        Press <kbd>Enter</kbd>
+                        {prefs.continueKeys === "enter-space" && (
+                          <>
+                            {" "}
+                            or <kbd>Space</kbd>
+                          </>
+                        )}{" "}
+                        {finalAnswer ? "to finish the round" : "for the next question"}
+                      </p>
+                    )}
+                  </>
+                }
+              >
+                <p>{feedback.explanation}</p>
+                <a className="quiz-source" href={feedback.source} target="_blank" rel="noopener noreferrer">
+                  Source reference <span aria-hidden="true">↗</span>
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </FeedbackBanner>
+            )}
           </section>
-        </div>
+        )}
+        <ErrorBox message={error} retry={refresh} />
+        {timeUp && (
+          <p className="quiz-notice" role="status">
+            Time is up. Confirming the final result…
+          </p>
+        )}
+        <p className="quiz-best-streak muted text-sm">
+          Best streak this run: <strong className="num">{shown.stats.bestStreak}</strong>
+        </p>
+      </GameShell>
+      {dialog === "leave" && (
+        <ConfirmDialog
+          id="leave-run"
+          title="Leave this run?"
+          confirmLabel="Save and leave"
+          cancelLabel="Continue playing"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => navigate("/home")}
+        >
+          Your progress is saved – resume it from Home or the quiz setup.
+          {shown.deadline && " This timed challenge keeps running while you are away."}{" "}
+          <button type="button" className="text-button quiz-delete-run" onClick={() => setDialog("delete")}>
+            Delete this run instead
+          </button>
+        </ConfirmDialog>
       )}
-    </div>
+      {dialog === "delete" && (
+        <ConfirmDialog
+          id="delete-run"
+          title="Delete this run?"
+          confirmLabel={deletePending ? "Deleting…" : "Delete run"}
+          cancelLabel="Keep it"
+          busy={deletePending}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => void deleteCurrentRun()}
+        >
+          The run and its progress are removed. This can't be undone.
+        </ConfirmDialog>
+      )}
+    </>
   );
+}
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Results                                                                                          */
+/* ------------------------------------------------------------------------------------------------ */
+
+/** Review rows for the results screen: every accepted answer, as the server reported it. */
+export function quizReviewItems(reviews: Review[], isAdmin: boolean): ReviewItem[] {
+  return reviews.map((review, index) => ({
+    id: `${review.questionId}:${index}`,
+    prompt: (
+      <>
+        <span className="quiz-review-number num" aria-hidden="true">
+          {String(index + 1).padStart(2, "0")}
+        </span>{" "}
+        {review.prompt}
+      </>
+    ),
+    outcome: review.correct ? "correct" : "incorrect",
+    yourAnswer: review.chosen,
+    correctAnswer: review.correctAnswer,
+    detail: (
+      <>
+        <p>{review.explanation}</p>
+        <p className="quiz-review-meta">
+          <span className="num">+{review.points} points</span>
+          <span aria-hidden="true"> · </span>
+          <span className="num">{(review.responseMs / 1000).toFixed(1)}s</span>
+          <span aria-hidden="true"> · </span>
+          <a className="quiz-source" href={review.source} target="_blank" rel="noopener noreferrer">
+            Source reference<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </p>
+        {isAdmin && <EditQuestionButton questionId={review.questionId} className="mt-3" />}
+      </>
+    ),
+  }));
 }
 
 export function Results() {
@@ -762,6 +726,8 @@ export function Results() {
   const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const { data: v, error, reload } = useLoad(() => api.result(id), id);
+  // Total XP after the round (server) for the level bar; the results still show without it.
+  const profile = useLoad(() => api.dashboard().then((d) => d.profile.xp).catch(() => null), id);
   const [replayPending, setReplayPending] = useState(false);
   const [replayError, setReplayError] = useState("");
   if (!v) return error ? <ErrorBox message={error} retry={reload} /> : <Loading />;
@@ -777,8 +743,11 @@ export function Results() {
       </section>
     );
   const result = v;
+  const ranked = result.mode !== "practice";
   const newBest = setsNewPersonalBest(result.mode, result.stats.score, result.previousBest);
   const setupUrl = challengeSetupUrl(result);
+  const total = result.stats.correct + result.stats.incorrect;
+  const xpTotal = typeof profile.data === "number" ? profile.data : null;
   async function playAgain() {
     if (!result.contextSaved) {
       navigate(setupUrl);
@@ -796,124 +765,81 @@ export function Results() {
       );
       navigate(`/play/${next.id}`);
     } catch (e) {
-      setReplayError((e as Error).message);
+      setReplayError(friendlyQuizError((e as Error).message));
     } finally {
       setReplayPending(false);
     }
   }
+  const topics = result.contextSaved
+    ? result.categories?.length
+      ? result.categories.join(", ")
+      : "All topics"
+    : "Original filters unavailable";
+
   return (
-    <div className="results-shell">
-      <section className={`results-hero map-grid ${newBest ? "has-new-best" : ""}`}>
-        <div className="results-hero-copy">
-          <p className="eyebrow">ADVENTURE COMPLETE · {modeNames[v.mode]}</p>
-          <h1 tabIndex={-1} className="heading mt-3">
-            {v.stats.incorrect === 0 && v.stats.correct > 0
-              ? "Flawless!"
-              : accuracyLine(v.stats.correct, v.stats.incorrect)}
-          </h1>
-          <p className="muted mt-3">
-            {v.stats.correct} correct · {v.stats.incorrect} wrong · best streak {v.stats.bestStreak}
-          </p>
-          {newBest && (
-            <div className="new-best-badge" role="status">
-              <span className="new-best-icon" aria-hidden="true">
-                <Icon name="trophy" size={22} />
-              </span>
-              <span>
-                <strong>New personal best</strong>
-                <small>
-                  {v.previousBest === null
-                    ? "Your first completed score in this mode."
-                    : `Previous best: ${v.previousBest.toLocaleString()} points`}
-                </small>
-              </span>
-            </div>
-          )}
-        </div>
-        <div className="results-selection" aria-label="Completed challenge settings">
-          <span className="results-selection-label">Your selection</span>
+    <div className="quiz-results">
+      <ResultsScreen
+        game="quiz"
+        title={`${modeNames[result.mode]} results`}
+        headline={accuracyLine(result.stats.correct, result.stats.incorrect)}
+        score={result.stats.score}
+        correct={result.stats.correct}
+        incorrect={result.stats.incorrect}
+        total={total}
+        ranked={ranked}
+        newBest={newBest}
+        previousBest={result.previousBest}
+        xpGained={result.xpGained ?? result.stats.xp}
+        xpTotal={xpTotal}
+        extra={[
+          { label: "Average response", value: averageSeconds(result.stats.averageMs, result.answered), icon: "timer" },
+          { label: "Best streak", value: result.stats.bestStreak, icon: "flame", tone: "daily" },
+        ]}
+        onPlayAgain={() => void playAgain()}
+        playAgainBusy={replayPending}
+        reviewMistakesTo={isDemo ? undefined : "/review"}
+        secondary={
+          <>
+            <Link className="secondary" to={`${setupUrl}#difficulty-picker`}>
+              Change difficulty
+            </Link>
+            <Link className="secondary" to="/games">
+              Other games
+            </Link>
+          </>
+        }
+        review={
+          result.reviews.length ? (
+            <ReviewList items={quizReviewItems(result.reviews, isAdmin)} />
+          ) : (
+            <section className="quiz-review-empty">
+              <h2>Your answer review</h2>
+              <p className="muted">No answers were accepted in this run.</p>
+            </section>
+          )
+        }
+      >
+        <p className="quiz-selection">
+          <span className="quiz-selection-label">Your selection</span>
           <strong>
-            {modeNames[v.mode]} <i aria-hidden="true">·</i> {v.difficulty}
+            {modeNames[result.mode]} · {difficultyLabel(result.difficulty)}
           </strong>
           <span>
-            {v.contextSaved
-              ? v.categories?.length
-                ? v.categories.join(", ")
-                : "All categories"
-              : "Original filters unavailable"}
-            {v.country ? ` · ${v.country}` : ""}
+            {topics}
+            {result.country ? ` · ${result.country}` : ""}
           </span>
-        </div>
-      </section>
-      <div className="results-actions">
-        <button className="primary results-play-again" disabled={replayPending} onClick={() => void playAgain()}>
-          {replayPending ? (
-            <>
-              <span className="loading-indicator" aria-hidden="true" />
-              Starting a new run…
-            </>
-          ) : (
-            <>
-              Play again <span aria-hidden="true">→</span>
-            </>
-          )}
-        </button>
-        <Link className="secondary" to={`${setupUrl}#difficulty-picker`}>
-          Change difficulty
-        </Link>
-        <Link className="secondary" to="/home">
-          Other games
-        </Link>
-      </div>
-      {!v.contextSaved && (
-        <p className="results-context-notice" role="status">
-          This run predates saved filter settings. Choose its category and country again in the setup screen before
-          starting.
         </p>
-      )}
-      <ErrorBox message={replayError} />
-      <div className="results-metrics grid grid-cols-2 md:grid-cols-4 gap-3 my-6">
-        <Stat title="Final score" value={v.stats.score} />
-        <Stat title="Accuracy" value={accuracy(v.stats.correct, v.stats.incorrect)} />
-        <Stat title="XP earned" value={v.stats.xp} />
-        <Stat title="Correct answers" value={v.stats.correct} />
-        <Stat title="Incorrect answers" value={v.stats.incorrect} />
-        <Stat title="Average response" value={v.answered ? `${(v.stats.averageMs / 1000).toFixed(1)}s` : "—"} />
-        <Stat title="Best streak" value={v.stats.bestStreak} />
-      </div>
-      {v.mode === "practice" && <p className="muted text-sm">Practice games don't earn XP.</p>}
-      <div className="section-heading mt-9 mb-4">
-        <h2 className="text-2xl font-bold">Your answer review</h2>
-        <span className="muted text-sm">
-          {v.reviews.length} {v.reviews.length === 1 ? "answer" : "answers"}
-        </span>
-      </div>
-      {!v.reviews.length && (
-        <div className="empty-state">
-          <p className="font-semibold">No answers were accepted in this run.</p>
-        </div>
-      )}
-      <div className="grid gap-4">
-        {[...v.reviews]
-          .map((review, index) => ({ review, index }))
-          .sort((a, b) => Number(a.review.correct) - Number(b.review.correct) || a.index - b.index)
-          .map(({ review, index }) => (
-            <article
-              className={`results-review-item ${review.correct ? "is-correct" : "is-incorrect"}`}
-              key={review.questionId}
-            >
-              <div className="results-review-title">
-                <span>{String(index + 1).padStart(2, "0")}</span>
-                <h3>{review.prompt}</h3>
-                <strong className={`results-review-status ${review.correct ? "is-correct" : "is-incorrect"}`}>
-                  {review.correct ? "Correct" : "Mistake"}
-                </strong>
-              </div>
-              <Feedback review={review} />
-              {isAdmin && <EditQuestionButton questionId={review.questionId} className="mt-3" />}
-            </article>
-          ))}
-      </div>
+        {result.stats.xp === 0 && result.mode === "practice" && (
+          <p className="muted text-sm">Practice games don't earn XP.</p>
+        )}
+        {!result.contextSaved && (
+          <p className="quiz-notice" role="status">
+            This run predates saved filter settings. Choose its category and country again in the setup screen before
+            starting.
+          </p>
+        )}
+        <ErrorBox message={replayError} />
+      </ResultsScreen>
     </div>
   );
 }

@@ -1,12 +1,14 @@
-import { IconTile } from "./icons";
-import { FormEvent, KeyboardEvent, RefObject, useEffect, useMemo, useRef, useState } from "react";
+// Atlas Flags: setup (shared GameSetup), the play screen inside GameShell and the results screen.
+import { FormEvent, KeyboardEvent, RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "./api";
+import { api, isDemo } from "./api";
 import { ErrorBox, Loading, useLoad } from "./components";
-import { autoContinueMs, getPrefs, haptic, isIOS, showCountdown, useLeaveGuard, usePrefs } from "./prefs";
+import { CALM_ROUND_MS, autoContinueMs, getPrefs, haptic, isIOS, useLeaveGuard, usePrefs } from "./prefs";
 import { cue } from "./sound";
-import { ContinueHint, StreakBadge } from "./setup-ui";
+import { AutoContinueBar, ContinueHint } from "./setup-ui";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { XpEarned, roundNoXpReason } from "./XpEarned";
+import { Icon, IconTile } from "./icons";
 import {
   NUMBER_BUFFER_DELAY_MS,
   gridStep,
@@ -17,17 +19,20 @@ import {
   useGameKeys,
 } from "./keys";
 import {
-  GameChoice, GameSetup, PersonalBest, RoundTags, SetupPlace, TimeLeft, badgeText, describeSetup, endedOnTime, initialChoice,
+  GameChoice, GameSetup, PersonalBest, RoundTags, SetupPlace, badgeText, describeSetup, endedOnTime, initialChoice,
   regionLabel, roundOptions, setupUrl, useTimeLeft,
 } from "./game-setup";
 import { FlagsAnswerOption, FlagsChoice, FlagsDirection, FlagsEntry, FlagsSession, FlagsSetup as SetupData } from "./domain";
+import { attemptWord, confirmedStreak, nextStepLabel, previousBestScore, reviewOutcome, survivalMissed } from "./capitals-domain";
+import { AnswerCard, FeedbackBanner, GameShell, ResultsScreen, ReviewList, type AnswerState, type ReviewItem } from "./ui";
+import "./styles/geo.css";
 
 const requestId = () => crypto.randomUUID();
 const directionName = (d: FlagsDirection) => (d === "country_to_flag" ? "Country → Flag" : "Flag → Country");
 const flagModes = ["country_to_flag", "flag_to_country"] as const;
 const choiceOf = (s: FlagsSession): GameChoice => ({
   mode: s.direction, scope: s.scope ?? "all", region: s.region, pool: s.poolTier, picks: s.selectedCodes ?? [],
-  size: s.sampleSize ?? null, limit: s.timeLimitSeconds ?? null,
+  size: s.sampleSize ?? null, limit: s.timeLimitSeconds ?? null, ...(s.survival ? { survival: true } : {}),
 });
 function localFlagFallback(svgUrl: string | null) {
   if (!svgUrl) return null;
@@ -301,7 +306,7 @@ function Setup() {
       resume={data.activeSessions.map((s) => ({
         id: s.id,
         title: directionName(s.direction),
-        detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolTier, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null })
+        detail: describeSetup({ scope: s.scope ?? "all", region: s.region, pool: s.poolTier, picks: s.selectedCount, size: s.sampleSize, limit: s.timeLimitSeconds ?? null, survival: s.survival })
           + (s.paused ? " · paused" : ""),
         to: `/flags/session/${s.id}`,
         done: s.answered,
@@ -330,98 +335,93 @@ function Setup() {
   );
 }
 
-function StatsPanel({
-  session,
-  feedback,
-  feedbackClass,
-  busy,
-  onNext,
-  nextRef,
-  timeLeft,
-}: {
-  timeLeft: number | null;
-  session: FlagsSession;
-  feedback: string;
-  feedbackClass: string;
-  busy: boolean;
-  onNext: () => void;
-  nextRef: RefObject<HTMLButtonElement>;
-}) {
-  const prefs = usePrefs();
+type RoundOutcomes = Record<string, Pick<FlagsEntry, "outcome" | "attempts">>;
+
+/** Server-confirmed outcomes by entry id and by grid position, so a reload keeps the board marked. */
+function confirmedOutcomes(s: FlagsSession): RoundOutcomes {
+  const result: RoundOutcomes = {};
+  const add = (entry: FlagsEntry) => {
+    const value = { outcome: entry.outcome, attempts: entry.attempts };
+    result[entry.id] = value;
+    if (entry.choicePosition != null) result[`position:${entry.choicePosition}`] = value;
+  };
+  for (const entry of s.entries) if (entry.outcome !== "pending") add(entry);
+  if (s.current && s.current.outcome !== "pending") add(s.current);
+  return result;
+}
+
+/** Elapsed server time of an untimed round, ticking locally between server responses (display only). */
+function RoundClock({ elapsedMs, serverNow, running }: { elapsedMs: number | null; serverNow: string; running: boolean }) {
   const [tick, setTick] = useState(Date.now());
   useEffect(() => {
-    const t = window.setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const elapsed =
-    session.state === "completed" || session.paused
-      ? (session.elapsedMs ?? 0)
-      : Math.max(0, (session.elapsedMs ?? 0) + tick - Date.parse(session.serverNow));
-  const fmt = (ms: number) => {
-    const sec = Math.floor(ms / 1000);
-    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
-  };
+    if (!running) return;
+    const timer = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  const ms = running ? Math.max(0, (elapsedMs ?? 0) + tick - Date.parse(serverNow)) : (elapsedMs ?? 0);
+  return <span className="num">{formatTime(ms)}</span>;
+}
+
+function FlagsAside({ session, paused }: { session: FlagsSession; paused: boolean }) {
   return (
-    <aside className="card flags-stats">
-      <h2>Round status</h2>
-      <dl>
-        <div>
-          <dt>Progress</dt>
-          <dd>
-            {session.answered} / {session.total}
-          </dd>
-        </div>
+    <section className="geo-aside-card" aria-labelledby="flags-status-title">
+      <h2 id="flags-status-title" className="geo-aside-title">
+        Round status
+      </h2>
+      <dl className="geo-aside-stats">
         <div>
           <dt>Correct</dt>
-          <dd>{session.correct}</dd>
+          <dd className="num">{session.correct}</dd>
         </div>
         <div>
           <dt>Incorrect</dt>
-          <dd>{session.incorrect}</dd>
+          <dd className="num">{session.incorrect}</dd>
         </div>
         {session.direction === "flag_to_country" && (
+          <>
+            <div>
+              <dt>Skipped</dt>
+              <dd className="num">{session.skipped}</dd>
+            </div>
+            <div>
+              <dt>Region hints</dt>
+              <dd className="num">{session.hintsUsed}</dd>
+            </div>
+          </>
+        )}
+        {!session.timeLimitSeconds && (
           <div>
-            <dt>Skipped</dt>
-            <dd>{session.skipped}</dd>
+            <dt>Elapsed</dt>
+            <dd>
+              <RoundClock elapsedMs={session.elapsedMs} serverNow={session.serverNow} running={session.state === "active" && !paused} />
+            </dd>
           </div>
         )}
-        <div>
-          <dt>Score</dt>
-          <dd>{session.score}</dd>
-        </div>
-        <div>
-          <dt>{timeLeft !== null ? "Time left" : "Elapsed"}</dt>
-          <dd>
-            {timeLeft === null ? fmt(elapsed) : showCountdown(prefs, timeLeft) ? fmt(timeLeft) : "Hidden until the last 30s"}
-          </dd>
-        </div>
       </dl>
-      {/* Always rendered with reserved height: feedback appearing never pushes the round numbers around. */}
-      <p
-        className={`flags-feedback-slot flags-sidebar-feedback ${feedback ? `flags-feedback ${feedbackClass}` : ""}`}
-        role="status"
-        aria-live="polite"
-      >
-        {feedback}
+      <RoundTags scope={session.scope} pool={session.poolTier} picks={session.selectedCount} sample={session.sampleSize} limit={session.timeLimitSeconds} survival={session.survival} />
+      <p className="geo-aside-note muted">
+        {session.timeLimitSeconds
+          ? "Timed round: it can't be paused. When time runs out, unanswered flags count as skipped."
+          : session.survival
+            ? "Survival: the round ends at your first miss."
+            : "Your round is saved after every answer."}
       </p>
-      {session.current && session.current.outcome !== "pending" && (
-        <button ref={nextRef} className="primary flags-next" disabled={busy} onClick={onNext}>
-          {session.answered === session.total ? "View results" : "Next flag"}
-        </button>
-      )}
-    </aside>
+    </section>
   );
 }
+
 function Game() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [session, setSession] = useState<FlagsSession | null>(null);
-  const [roundOutcomes, setRoundOutcomes] = useState<Record<string, Pick<FlagsEntry, "outcome" | "attempts">>>({});
+  const [roundOutcomes, setRoundOutcomes] = useState<RoundOutcomes>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState("");
-  const [feedback, setFeedback] = useState("");
-  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [submitted, setSubmitted] = useState("");
+  const [notice, setNotice] = useState("");
+  const [dialog, setDialog] = useState<null | "abandon" | "leave">(null);
+  const [fx, setFx] = useState<{ kind: "pop" | "shake" | null; n: number }>({ kind: null, n: 0 });
   const prefs = usePrefs();
   useLeaveGuard(session?.state === "active");
   const [focusedChoice, setFocusedChoice] = useState(0);
@@ -431,10 +431,10 @@ function Game() {
   const gridRef = useRef<HTMLDivElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   const submitting = useRef(false);
+  const rovingIndex = useRef(-1);
   const gameKeys = useGameKeys();
   gameKeys.current = null;
   const latestSession = useRef<FlagsSession | null>(null);
-  const mobileNextRef = useRef<HTMLButtonElement>(null);
   // Typed flag number ("Flag #12"): digits build a number, Enter or a short pause picks that flag.
   const [typedNumber, setTypedNumber] = useState("");
   const [numberNotice, setNumberNotice] = useState("");
@@ -446,31 +446,21 @@ function Game() {
     typedRef.current = value;
     setTypedNumber(value);
   };
+  const effect = (kind: "pop" | "shake") => setFx((previous) => ({ kind, n: previous.n + 1 }));
   useEffect(() => () => window.clearTimeout(typedTimer.current), []);
-  const focusNext = () =>
-    window.setTimeout(() => {
-      const button = window.matchMedia("(max-width: 800px)").matches ? mobileNextRef.current : nextRef.current;
-      button?.focus();
-    }, 30);
+  // AnswerCard has no tabIndex prop: keep one roving tab stop in the flag grid after every render.
+  useLayoutEffect(() => {
+    gridRef.current?.querySelectorAll<HTMLButtonElement>("button.geo-flag-option").forEach((button, index) => {
+      button.tabIndex = index === rovingIndex.current ? 0 : -1;
+    });
+  });
   const load = async () => {
     try {
       setError("");
       const s = await api.flagsResume(id, requestId());
       latestSession.current = s;
       setSession(s);
-      const saved: Record<string, Pick<FlagsEntry, "outcome" | "attempts">> = {};
-      for (const entry of s.entries)
-        if (entry.outcome !== "pending") {
-          const result = { outcome: entry.outcome, attempts: entry.attempts };
-          saved[entry.id] = result;
-          if (entry.choicePosition != null) saved[`position:${entry.choicePosition}`] = result;
-        }
-      if (s.current && s.current.outcome !== "pending") {
-        const result = { outcome: s.current.outcome, attempts: s.current.attempts };
-        saved[s.current.id] = result;
-        if (s.current.choicePosition != null) saved[`position:${s.current.choicePosition}`] = result;
-      }
-      setRoundOutcomes(saved);
+      setRoundOutcomes(confirmedOutcomes(s));
       if (s.state === "completed") navigate(`/flags/results/${id}`, { replace: true });
       else if (s.state === "abandoned") setError("This round was abandoned and cannot be resumed.");
     } catch (e) {
@@ -490,44 +480,28 @@ function Game() {
   useEffect(() => {
     setTyped("");
     setNumberNotice("");
-  }, [session?.current?.id]);
-  useEffect(() => {
-    if (session?.current) {
-      setAnswer("");
-      const entry = session.current;
-      setFeedback(
-        entry.outcome === "pending"
-          ? session.direction === "country_to_flag" && entry.attempts > 0
-            ? `Incorrect. ${Math.max(0, 3 - entry.attempts)} ${3 - entry.attempts === 1 ? "attempt" : "attempts"} remaining.`
-            : ""
-          : entry.outcome === "correct"
-            ? session.direction === "country_to_flag"
-              ? `Correct · ${entry.attempts === 1 ? "first" : entry.attempts === 2 ? "second" : "third"} try · ${entry.points} points.`
-              : `Correct · ${entry.points} points.`
-            : entry.outcome === "skipped"
-              ? "Skipped · 0 points. The correct answer is shown."
-              : "Not solved · 0 points. The correct answer is shown.",
-      );
-      const active = document.activeElement;
-      const shouldFocus =
-        active === document.body || active === headingRef.current || !active?.closest("button,input,select,a,textarea");
-      if (shouldFocus)
-        setTimeout(() => {
-          if (session.direction === "flag_to_country") answerRef.current?.focus();
-          else
-            (gridRef.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]:not(:disabled)') ?? headingRef.current)?.focus();
-        }, 0);
-    }
+    setNotice("");
+    setAnswer("");
+    setFx((previous) => ({ kind: null, n: previous.n }));
+    const s = latestSession.current;
+    if (!s?.current) return;
+    const active = document.activeElement;
+    const shouldFocus =
+      active === document.body || active === headingRef.current || !active?.closest("button,input,select,a,textarea");
+    if (shouldFocus && s.current.outcome === "pending")
+      setTimeout(() => {
+        if (s.direction === "flag_to_country") answerRef.current?.focus();
+        else
+          (gridRef.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]:not(:disabled)') ?? headingRef.current)?.focus();
+      }, 0);
   }, [session?.current?.id]);
   const current = session?.current;
-  const streak = useMemo(() => {
-    const done = [...(session?.entries ?? [])]
-      .filter((entry) => entry.outcome !== "pending")
-      .sort((a, b) => a.position - b.position);
-    let count = 0;
-    for (let i = done.length - 1; i >= 0 && done[i].outcome === "correct"; i--) count++;
-    return count;
-  }, [session?.entries]);
+  const finalized = Boolean(current && current.outcome !== "pending");
+  const paused = Boolean(session?.paused || session?.state === "paused");
+  useEffect(() => {
+    if (finalized) window.setTimeout(() => nextRef.current?.focus(), 30);
+  }, [finalized, current?.id]);
+  const streak = useMemo(() => confirmedStreak(session?.entries ?? []), [session?.entries]);
   const timeLeft = useTimeLeft(session?.state === "active" ? session.deadlineAt : null, session?.serverNow);
   useEffect(() => {
     if (timeLeft !== 0 || !session) return;
@@ -556,20 +530,6 @@ function Game() {
     outcomesById.get(choice.id) ??
     outcomesByChoicePosition.get(choice.choicePosition);
   const assetUnavailable = unavailableAssets.length > 0;
-  const feedbackClass =
-    current?.outcome === "correct"
-      ? `success attempt-${current.attempts}`
-      : current?.outcome === "incorrect"
-        ? "failure unsolved"
-        : current?.outcome === "skipped" || current?.attempts
-          ? "failure"
-          : "";
-  const displayFeedback =
-    session?.direction === "flag_to_country" &&
-    (current?.outcome === "incorrect" || current?.outcome === "skipped") &&
-    current.name
-      ? `${feedback} Correct country: ${current.name}.`
-      : feedback;
   const markAsset = (entryId: string, missing: boolean) =>
     setUnavailableAssets((items) =>
       missing ? (items.includes(entryId) ? items : [...items, entryId]) : items.filter((value) => value !== entryId),
@@ -588,44 +548,24 @@ function Game() {
         return;
       }
       setSession(s);
-      const resolved: Record<string, Pick<FlagsEntry, "outcome" | "attempts">> = {};
-      for (const entry of s.entries)
-        if (entry.outcome !== "pending") {
-          const result = { outcome: entry.outcome, attempts: entry.attempts };
-          resolved[entry.id] = result;
-          if (entry.choicePosition != null) resolved[`position:${entry.choicePosition}`] = result;
-        }
-      if (s.current && s.current.outcome !== "pending") {
-        const result = { outcome: s.current.outcome, attempts: s.current.attempts };
-        resolved[s.current.id] = result;
-        if (s.current.choicePosition != null) resolved[`position:${s.current.choicePosition}`] = result;
-      }
+      const resolved = confirmedOutcomes(s);
       if (Object.keys(resolved).length) setRoundOutcomes((previous) => ({ ...previous, ...resolved }));
-      if (s.actionResult) {
-        const a = s.actionResult;
-        if (a.outcome === "correct") cue("correct");
-        else if (a.outcome !== "ambiguous" && a.outcome !== "duplicate_choice") cue("wrong");
-        setFeedback(
-          a.outcome === "wrong_choice"
-            ? `Incorrect. ${a.remainingAttempts} ${a.remainingAttempts === 1 ? "attempt" : "attempts"} remaining.`
-            : a.outcome === "duplicate_choice"
-              ? "That flag was already selected. Choose another flag."
-              : a.outcome === "ambiguous"
-                ? "That name fits more than one place – please be more specific."
-                : a.outcome === "not_solved"
-                  ? "Not solved · 0 points. The correct flag is highlighted."
-                  : a.outcome === "correct"
-                    ? `Correct · ${current?.attempts === 0 ? "first" : current?.attempts === 1 ? "second" : "third"} try · ${s.current?.points ?? 0} points.`
-                    : "Incorrect · 0 points. The answer is shown.",
-        );
-        if (a.outcome === "wrong_choice" || a.outcome === "duplicate_choice")
-          setTimeout(() => gridRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(), 30);
-        else if (a.outcome === "ambiguous") setTimeout(() => answerRef.current?.focus(), 30);
-        else focusNext();
-      } else if (s.current?.outcome === "skipped") {
-        setFeedback("Skipped · 0 points. The correct answer is shown.");
-        focusNext();
+      const outcome = s.actionResult?.outcome;
+      if (outcome === "correct") {
+        cue("correct");
+        effect("pop");
+      } else if (outcome && outcome !== "ambiguous" && outcome !== "duplicate_choice") {
+        cue("wrong");
+        effect("shake");
       }
+      if (outcome === "duplicate_choice") setNotice("That flag was already selected. Choose another flag.");
+      else if (outcome === "ambiguous") {
+        effect("shake");
+        setNotice("That name fits more than one place – please be more specific.");
+      } else setNotice("");
+      if (outcome === "wrong_choice" || outcome === "duplicate_choice")
+        setTimeout(() => gridRef.current?.querySelector<HTMLButtonElement>("button.geo-flag-option:not(:disabled)")?.focus(), 30);
+      else if (outcome === "ambiguous") setTimeout(() => answerRef.current?.focus(), 30);
     } catch (e) {
       setError((e as Error).message);
       void load();
@@ -635,70 +575,34 @@ function Game() {
     }
   }
   function choose(choiceId: string) {
-    if (!session || !current || current.outcome !== "pending" || busy) return;
+    if (!session || !current || current.outcome !== "pending" || busy || paused) return;
     if (isIOS) haptic("tap");
     void act(() => api.flagsAnswer(session.id, current.id, choiceId, null, requestId()));
   }
   function onGridKey(e: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    const buttons = [...(gridRef.current?.querySelectorAll<HTMLButtonElement>("button.flags-option") ?? [])];
+    const buttons = [...(gridRef.current?.querySelectorAll<HTMLButtonElement>("button.geo-flag-option") ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (i < 0) return;
     e.preventDefault();
     // Cells in the first row share its top edge: that is the column count of the wrapped grid.
     const columns = buttons.filter((button) => button.offsetTop === buttons[0].offsetTop).length || 1;
     const target = gridStep(i, e.key, buttons.length, columns, (index) => !buttons[index].disabled);
-    const button = buttons[target];
-    const choiceIndex = choices.findIndex((choice) => choice.id === button?.dataset.choiceId);
-    if (choiceIndex >= 0) setFocusedChoice(choiceIndex);
-    button?.focus();
+    setFocusedChoice(target);
+    buttons[target]?.focus();
   }
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
     if (!answer.trim()) {
-      setFeedback("Enter a country name or code first.");
+      setNotice("Enter a country name or code first.");
+      effect("shake");
       return;
     }
-    if (!session || !current) return;
+    if (!session || !current || paused) return;
     if (isIOS) haptic("tap");
+    setSubmitted(answer.trim());
     void act(() => api.flagsAnswer(session.id, current.id, null, answer, requestId()));
   }
-  if (error && !session)
-    return (
-      <div className="flags-shell">
-        <ErrorBox message={error} retry={load} />
-        <Link className="secondary" to="/flags">
-          Back to Flags
-        </Link>
-      </div>
-    );
-  if (!session) return <Loading />;
-  if (session.state === "abandoned")
-    return (
-      <div className="flags-shell">
-        <div className="card">
-          <h1>This round was abandoned</h1>
-          <p>Abandoned rounds do not count toward personal bests.</p>
-          <Link to="/flags" className="primary">
-            Back to Flags
-          </Link>
-        </div>
-      </div>
-    );
-  const finalized = Boolean(current && current.outcome !== "pending");
-  const canFocusChoice = (choice: FlagsChoice) =>
-    Boolean(
-      current &&
-      !finalized &&
-      !assetUnavailable &&
-      !current.wrongChoiceIds.includes(choice.id) &&
-      getChoiceOutcome(choice)?.outcome !== "correct" &&
-      getChoiceOutcome(choice)?.outcome !== "incorrect",
-    );
-  const tabChoiceIndex =
-    choices[focusedChoice] && canFocusChoice(choices[focusedChoice])
-      ? focusedChoice
-      : choices.findIndex(canFocusChoice);
   async function next() {
     if (!session || submitting.current) return;
     submitting.current = true;
@@ -719,8 +623,62 @@ function Game() {
       setBusy(false);
     }
   }
+  /** Real pause: the server stops the round clock (untimed rounds only). */
+  async function togglePause() {
+    if (!session || submitting.current || session.timeLimitSeconds) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const s = paused ? await api.flagsResume(session.id, requestId()) : await api.flagsPause(session.id, requestId());
+      latestSession.current = s;
+      setSession(s);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+  if (error && !session)
+    return (
+      <div className="geo-page">
+        <ErrorBox message={error} retry={load} />
+        <Link className="secondary" to="/flags">
+          Back to Flags
+        </Link>
+      </div>
+    );
+  if (!session) return <Loading />;
+  if (session.state === "abandoned")
+    return (
+      <div className="geo-page">
+        <div className="card">
+          <h1>This round was abandoned</h1>
+          <p>Abandoned rounds do not count toward personal bests.</p>
+          <Link to="/flags" className="primary">
+            Back to Flags
+          </Link>
+        </div>
+      </div>
+    );
+  const canFocusChoice = (choice: FlagsChoice) =>
+    Boolean(
+      current &&
+      !finalized &&
+      !paused &&
+      !assetUnavailable &&
+      !current.wrongChoiceIds.includes(choice.id) &&
+      getChoiceOutcome(choice)?.outcome !== "correct" &&
+      getChoiceOutcome(choice)?.outcome !== "incorrect",
+    );
+  const tabChoiceIndex =
+    choices[focusedChoice] && canFocusChoice(choices[focusedChoice])
+      ? focusedChoice
+      : choices.findIndex(canFocusChoice);
+  rovingIndex.current = tabChoiceIndex >= 0 ? tabChoiceIndex : 0;
   const numberKeysActive = prefs.numberKeys && session.direction === "country_to_flag";
-  // Picks the flag numbered `index + 1` (the badge and the "Flag option N" label). choose() and act() keep the
+  // Picks the flag numbered `index + 1` (the keycap and the "Flag option N" label). choose() and act() keep the
   // double-submit guard, so a typed number can never answer twice.
   function pickNumbered(index: number) {
     const choice = choices[index];
@@ -738,7 +696,7 @@ function Game() {
   pickTypedRef.current = (buffer) => {
     setTyped("");
     // A dialog opened (or the question ended) during the pause: drop the number instead of answering.
-    if (modalOpen() || finalized || !numberKeysActive) return;
+    if (modalOpen() || finalized || paused || !numberKeysActive) return;
     pickNumbered(numberBufferIndex(buffer, choices.length));
   };
   gameKeys.current = (event) => {
@@ -749,7 +707,7 @@ function Game() {
       if (!busy && !event.repeat) void next();
       return;
     }
-    if (!numberKeysActive || finalized || busy || !current) {
+    if (!numberKeysActive || finalized || paused || busy || !current) {
       if (typedRef.current) setTyped("");
       return;
     }
@@ -769,20 +727,20 @@ function Game() {
     if (!session) return;
     return act(async () => {
       const s = await api.flagsAbandon(session.id, requestId());
-      setConfirmAbandon(false);
+      setDialog(null);
       navigate("/flags");
       return s;
     });
   }
   async function saveAndLeave() {
     if (!session) return;
-    if (session.timeLimitSeconds) return navigate("/flags");
+    if (session.timeLimitSeconds || paused) return navigate("/flags");
     setBusy(true);
     setError("");
     try {
-      const paused = await api.flagsPause(session.id, requestId());
-      latestSession.current = paused;
-      setSession(paused);
+      const s = await api.flagsPause(session.id, requestId());
+      latestSession.current = s;
+      setSession(s);
       navigate("/flags");
     } catch (e) {
       setError((e as Error).message);
@@ -790,74 +748,148 @@ function Game() {
       setBusy(false);
     }
   }
+  const timed = Boolean(session.timeLimitSeconds);
+  const missed = Boolean(session.survival && survivalMissed(session.entries, current));
+  const position = current?.position ?? Math.min(session.answered + 1, session.total);
+  const correctChoice = current ? choices.find((choice) => choice.id === (current.correctChoiceId ?? current.id)) : undefined;
+  const wrongPending = Boolean(
+    current && current.outcome === "pending" && session.direction === "country_to_flag" && current.attempts > 0,
+  );
+  const remaining = current ? Math.max(0, 3 - current.attempts) : 0;
+  const nextLabel = nextStepLabel(session, current?.outcome, "Next flag");
+  const disabledInput = busy || finalized || assetUnavailable || paused;
+
+  const feedback =
+    current && finalized ? (
+      <FeedbackBanner
+        className="geo-feedback"
+        outcome={current.outcome === "correct" ? "correct" : current.outcome === "skipped" ? "skipped" : "incorrect"}
+        title={
+          current.outcome === "correct"
+            ? session.direction === "country_to_flag"
+              ? `Correct · ${attemptWord(current.attempts)} try · ${current.points} points.`
+              : `Correct · ${current.points} points.`
+            : current.outcome === "skipped"
+              ? "Skipped · 0 points."
+              : "Not solved · 0 points."
+        }
+        correctAnswer={
+          current.outcome === "correct" ? undefined : session.direction === "country_to_flag" ? (
+            <span className="geo-inline-flag">
+              {correctChoice && <FlagImage value={correctChoice} label={`Flag of ${current.name ?? "this place"}`} className="small" />}
+              <span>
+                {current.name ? `Flag of ${current.name}` : "The correct flag"}
+                {correctChoice ? ` (flag ${choices.indexOf(correctChoice) + 1}, highlighted)` : ""}
+              </span>
+            </span>
+          ) : (
+            current.name ?? "Not available"
+          )
+        }
+        yourAnswer={session.direction === "flag_to_country" && current.outcome === "incorrect" && submitted ? submitted : undefined}
+        action={
+          <>
+            <button ref={nextRef} type="button" className="primary btn-lg flags-next geo-next" disabled={busy} onClick={() => void next()}>
+              {nextLabel}
+            </button>
+            {autoContinue && !busy && <AutoContinueBar ms={autoContinueMs(prefs.autoContinueSpeed)} onSkip={() => void next()} />}
+            <ContinueHint className="geo-continue-hint" action={nextLabel === "View results" ? "to see your results" : "for the next flag"} />
+          </>
+        }
+      >
+        {current.hintUsed && <p className="muted">Region hint used · 60 point maximum.</p>}
+        {session.survival && current.outcome !== "correct" && <p className="geo-survival-end">Survival round over – this was your first miss.</p>}
+      </FeedbackBanner>
+    ) : wrongPending ? (
+      <FeedbackBanner
+        className="geo-feedback"
+        outcome="partial"
+        title={`Incorrect. ${remaining} ${remaining === 1 ? "attempt" : "attempts"} remaining.`}
+        yourAnswer={latestWrongChoice?.name ? `the flag of ${latestWrongChoice.name}` : undefined}
+      />
+    ) : null;
+
   return (
-    <div className="flags-shell">
-      <div className="flags-mobile-status">
-        <span>
-          <strong>
-            {session.answered}/{session.total}
-          </strong>
-          <small>{session.score} points</small>
-        </span>
-        {timeLeft !== null && <TimeLeft ms={timeLeft} />}
-        {finalized && (
+    <>
+      <GameShell
+        game="flags"
+        className="geo-game geo-flags"
+        mode={directionName(session.direction)}
+        difficulty={[regionLabel(session.region), session.poolTier === "easy" ? "Well-known" : null].filter(Boolean).join(" · ")}
+        titleLevel={2}
+        progress={{ done: session.answered, total: session.total, label: "Flags answered" }}
+        score={session.score.toLocaleString("en-US")}
+        scoreLabel="Points"
+        streak={streak}
+        lives={session.survival ? { left: missed ? 0 : 1, max: 1 } : undefined}
+        timer={
+          timeLeft !== null && session.timeLimitSeconds
+            ? { msLeft: timeLeft, totalMs: session.timeLimitSeconds * 1000, warnAtMs: 30_000, calmFromMs: CALM_ROUND_MS }
+            : undefined
+        }
+        onPause={timed ? undefined : () => void togglePause()}
+        paused={paused}
+        onExit={() => (timed ? setDialog("leave") : void saveAndLeave())}
+        exitLabel={timed ? "Leave" : busy && !finalized ? "Saving…" : "Save and leave"}
+        actions={
           <button
-            ref={mobileNextRef}
-            className="primary flags-next flags-mobile-next"
+            type="button"
+            className="secondary geo-abandon"
             disabled={busy}
-            onClick={() => void next()}
+            onClick={() => (prefs.confirmGiveUp ? setDialog("abandon") : void abandonNow())}
           >
-            {session.answered === session.total ? "View results" : "Next flag"}
-          </button>
-        )}
-      </div>
-      <header className="flags-game-heading">
-        <div>
-          <p className="eyebrow">
-            {directionName(session.direction)} · {regionLabel(session.region)}
-          </p>
-          <h1 tabIndex={-1} ref={headingRef}>
-            {session.current?.position ?? session.answered + 1} <span>of {session.total}</span>
-          </h1>
-          <div className="round-meta">
-            {timeLeft !== null && <TimeLeft ms={timeLeft} />}
-            <RoundTags scope={session.scope} pool={session.poolTier} picks={session.selectedCount} sample={session.sampleSize} limit={session.timeLimitSeconds} />
-            <StreakBadge streak={streak} />
-          </div>
-        </div>
-        <div className="flags-game-actions">
-          <button className="flags-abandon" type="button" disabled={busy} onClick={() => (prefs.confirmGiveUp ? setConfirmAbandon(true) : void abandonNow())}>
             Abandon round
           </button>
-          <button className="secondary" disabled={busy} onClick={() => void saveAndLeave()}>
-            {busy ? "Saving…" : session.timeLimitSeconds ? "Leave (clock keeps running)" : "Save and leave"}
-          </button>
-        </div>
-      </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="flags-play-layout">
-        <section className="card flags-question">
-          {current && session.direction === "country_to_flag" ? (
+        }
+        aside={<FlagsAside session={session} paused={paused} />}
+      >
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <section
+          className="geo-stage map-grid"
+          data-direction={session.direction}
+          data-outcome={finalized ? current?.outcome : undefined}
+        >
+          <p className="geo-stage-meta">
+            <span className="num">
+              Flag {position} of {session.total}
+            </span>
+            {session.survival && (
+              <span className="geo-survival-tag">
+                <Icon name="heart" size={14} /> Survival · first miss ends
+              </span>
+            )}
+          </p>
+          {paused ? (
+            <div className="geo-paused" role="status">
+              <h1 ref={headingRef} tabIndex={-1} className="geo-prompt">
+                Round paused
+              </h1>
+              <p className="muted">The clock is stopped. The flag is hidden until you resume.</p>
+              <button type="button" className="primary btn-lg" disabled={busy} onClick={() => void togglePause()}>
+                <Icon name="play" size={18} /> Resume round
+              </button>
+            </div>
+          ) : current && session.direction === "country_to_flag" ? (
             <>
-              <p className="eyebrow">FIND THIS COUNTRY’S FLAG</p>
-              <div className="flags-target-row">
-                <h2 className="flags-target-name">{current.name}</h2>
-                {latestWrongChoice?.name && (
-                  <span className="flags-wrong-name" role="status">
-                    {latestWrongChoice.name}
-                  </span>
-                )}
+              <div className="geo-target">
+                <p className="eyebrow">Find this country’s flag</p>
+                <h1 ref={headingRef} tabIndex={-1} className="geo-prompt geo-target-name">
+                  {current.name}
+                </h1>
               </div>
-              <div className="flags-option-area">
-                <p
-                  className={`flags-number-entry${typedNumber ? " is-active" : ""}`}
-                  role="status"
-                  aria-live="polite"
-                >
+              <div className="geo-feedback-slot geo-feedback-slot-compact">
+                <p className="geo-notice" role="status" aria-live="polite">
+                  {notice}
+                </p>
+                {feedback}
+                {!feedback && !notice && <p className="geo-slot-hint muted">Pick its flag – you have three tries.</p>}
+              </div>
+              <div className="geo-flag-board">
+                <p className={`flags-number-entry${typedNumber ? " is-active" : ""}`} role="status" aria-live="polite">
                   {typedNumber ? (
                     <>
                       Flag #<strong>{typedNumber}</strong>
@@ -866,64 +898,41 @@ function Game() {
                     numberNotice
                   )}
                 </p>
-                <div
-                  className="flags-option-grid"
-                  ref={gridRef}
-                  onKeyDown={onGridKey}
-                  role="group"
-                  aria-label="Flag options"
-                >
+                <div className="geo-flag-grid" ref={gridRef} onKeyDown={onGridKey} role="group" aria-label="Flag options">
                   {choices.map((c, i) => {
                     const wasWrong = current.wrongChoiceIds.includes(c.id);
                     const outcome = getChoiceOutcome(c);
                     const isCorrect = outcome?.outcome === "correct";
                     const notGuessed = outcome?.outcome === "incorrect";
-                    const resultClass = isCorrect ? `right attempt-${outcome.attempts}` : notGuessed ? "unresolved" : "";
+                    const isAnswer = finalized && current.outcome !== "correct" && c.id === correctChoice?.id;
+                    const state: AnswerState = wasWrong ? "wrong" : isCorrect ? "correct" : isAnswer ? "missed" : "idle";
+                    const resultClass = isCorrect ? `is-solved attempt-${outcome.attempts}` : notGuessed && !isAnswer ? "is-unresolved" : "";
                     const resultLabel = isCorrect
                       ? `, correct on attempt ${outcome.attempts}`
-                      : notGuessed
+                      : notGuessed && !isAnswer
                         ? ", not guessed"
                         : "";
                     return (
-                      <button
+                      <AnswerCard
                         key={c.id}
-                        data-choice-id={c.id}
-                        type="button"
-                        tabIndex={i === tabChoiceIndex ? 0 : -1}
-                        className={`flags-option ${wasWrong ? "wrong" : ""} ${resultClass}${
-                          typedNumber === String(i + 1) ? " is-typed" : ""
-                        }`}
-                        aria-label={`Flag option ${i + 1}${wasWrong ? ", incorrect selection" : ""}${wasWrong && c.name ? `, ${c.name}` : ""}${resultLabel}`}
-                        aria-describedby={c.flagDescription ? `flags-desc-${c.id}` : undefined}
-                        aria-pressed={isCorrect}
+                        index={i}
+                        label={wasWrong && c.name ? c.name : ""}
+                        state={state}
+                        keycap={numberKeysActive ? String(i + 1) : null}
+                        chosen={wasWrong || isCorrect}
+                        className={`geo-flag-option ${resultClass}${typedNumber === String(i + 1) ? " is-typed" : ""}`}
+                        ariaLabel={`Flag option ${i + 1}${wasWrong ? ", incorrect selection" : ""}${wasWrong && c.name ? `, ${c.name}` : ""}${resultLabel}`}
+                        describedBy={c.flagDescription ? `flags-desc-${c.id}` : undefined}
                         disabled={busy || finalized || wasWrong || isCorrect || assetUnavailable}
-                        onClick={() => choose(c.id)}
+                        onSelect={() => choose(c.id)}
                       >
-                        <FlagImage
-                          value={c}
-                          label={`Flag option ${i + 1}`}
-                          className="small"
-                          onUnavailable={(missing) => markAsset(c.id, missing)}
-                        />
-                        {isCorrect && (
-                          <span className="flags-option-correct-mark" aria-hidden="true">
-                            <svg viewBox="0 0 20 20" focusable="false">
-                              <path d="m4 10.5 4 4L16 6.5" />
-                            </svg>
-                          </span>
-                        )}
-                        {numberKeysActive && (
-                          <span className="flags-option-key" aria-hidden="true">
-                            {i + 1}
-                          </span>
-                        )}
-                        <span className="sr-only">Flag option {i + 1}</span>
+                        <FlagImage value={c} label={`Flag option ${i + 1}`} className="small" onUnavailable={(missing) => markAsset(c.id, missing)} />
                         {c.flagDescription && (
                           <span className="sr-only" id={`flags-desc-${c.id}`}>
                             {c.flagDescription}
                           </span>
                         )}
-                      </button>
+                      </AnswerCard>
                     );
                   })}
                 </div>
@@ -933,66 +942,63 @@ function Game() {
                 one is available.
               </p>
               {prefs.keyboardHints && !finalized && (
-                <p className="keyboard-hint muted text-sm mt-3">
+                <p className="keyboard-hint muted text-sm">
                   {numberKeysActive && choices.length <= 9 ? (
                     <>
                       <span className="keycap">1</span>–<span className="keycap">{choices.length}</span> pick a flag ·
                     </>
                   ) : numberKeysActive ? (
                     <>
-                      Type a flag number (<span className="keycap">1</span>–
-                      <span className="keycap">{choices.length}</span>) and press <span className="keycap">Enter</span>{" "}
-                      ·
+                      Type a flag number (<span className="keycap">1</span>–<span className="keycap">{choices.length}</span>) and
+                      press <span className="keycap">Enter</span> ·
                     </>
                   ) : null}{" "}
                   Arrow keys move between flags, Enter picks one
                 </p>
               )}
-            </>
-          ) : current ? (
-            <div className="flags-identify-layout">
-              <div className="flags-identify-header">
-                <span className="flags-mode-pill">FLAG IDENTIFICATION</span>
-                <span className="flags-question-count">
-                  Question {current.position} <i aria-hidden="true">/</i> {session.total}
-                </span>
-              </div>
-              <FlagImage
-                value={current}
-                label={current.flagDescription || "Country flag image"}
-                className="large"
-                onUnavailable={(missing) => markAsset(current.id, missing)}
-              />
-              {!current.flagDescription && (
-                <p className="flags-access-note flags-identify-access-note">
-                  This catalog flag has no text description.
+              {assetUnavailable && (
+                <p className="flags-empty" role="alert">
+                  A required flag image did not load. Retry the image before selecting an answer.
                 </p>
               )}
-              <div className="flags-identify-copy">
-                <h2>Which country or territory does this flag represent?</h2>
-                <p>Search by name or ISO alpha-2 code, or browse the catalog list.</p>
-              </div>
-              <form className="flags-answer-form" onSubmit={submit}>
-                <label htmlFor="flags-answer">Your answer</label>
-                <CountryAnswerCombobox
-                  key={current.id}
-                  options={session.answerOptions ?? []}
-                  value={answer}
-                  onChange={setAnswer}
-                  disabled={busy || finalized || assetUnavailable}
-                  inputRef={answerRef}
+            </>
+          ) : current ? (
+            <>
+              <div className="geo-flag-stage">
+                <FlagImage
+                  value={current}
+                  label={current.flagDescription || "Country flag image"}
+                  className="large"
+                  onUnavailable={(missing) => markAsset(current.id, missing)}
                 />
-                <div className="flags-inline-actions">
-                  <button className="primary" disabled={busy || finalized || assetUnavailable}>
-                    {busy ? "Checking…" : "Check country"}
+              </div>
+              {!current.flagDescription && <p className="geo-access-note muted">This catalog flag has no text description.</p>}
+              <h1 ref={headingRef} tabIndex={-1} className="geo-prompt geo-question">
+                Which country or territory does this flag represent?
+              </h1>
+              <form className="geo-answer-form" onSubmit={submit}>
+                <label htmlFor="flags-answer" className="geo-answer-label">
+                  Your answer <span className="muted">– name or ISO alpha-2 code</span>
+                </label>
+                <div className="geo-answer-row" data-fx={fx.kind ?? undefined} data-fx-n={fx.n % 2}>
+                  <CountryAnswerCombobox
+                    key={current.id}
+                    options={session.answerOptions ?? []}
+                    value={answer}
+                    onChange={setAnswer}
+                    disabled={disabledInput}
+                    inputRef={answerRef}
+                  />
+                  <button className="primary btn-lg" disabled={disabledInput}>
+                    {busy && !finalized ? "Checking…" : "Check country"}
                   </button>
                   <button
                     className="secondary"
                     type="button"
-                    disabled={busy || finalized || assetUnavailable}
+                    disabled={disabledInput}
                     onClick={() => void act(() => api.flagsSkip(session.id, current.id, requestId()))}
                   >
-                    Skip this flag
+                    Skip
                   </button>
                 </div>
               </form>
@@ -1002,71 +1008,98 @@ function Game() {
                 </p>
               )}
               {!session.region && current.hintUsed && current.region && (
-                <p className="flags-hint-note" role="status">
-                  Region hint: <strong>{current.region}</strong>
+                <p className="geo-hint-note">
+                  Region: <strong>{current.region}</strong>
                 </p>
               )}
               {!session.region && !current.hintUsed && (
                 <button
                   type="button"
-                  className="flags-hint-link"
-                  disabled={busy || finalized || assetUnavailable}
+                  className="flags-hint-link geo-hint-button"
+                  disabled={disabledInput}
                   onClick={() => void act(() => api.flagsHint(session.id, current.id, requestId()))}
                 >
                   Show region hint <small>This permanently lowers this flag’s maximum score from 100 to 60.</small>
                 </button>
               )}
-            </div>
+              <div className="geo-feedback-slot">
+                <p className="geo-notice" role="status" aria-live="polite">
+                  {notice}
+                </p>
+                {feedback}
+              </div>
+            </>
           ) : (
             <Loading />
           )}
-          {assetUnavailable && session.direction === "country_to_flag" && (
-            <p className="flags-empty" role="alert">
-              A required flag image did not load. Retry the image before selecting an answer.
-            </p>
-          )}
-          {finalized && (
-            <ContinueHint
-              className="flags-continue-hint mt-4"
-              action={session.answered === session.total ? "to see your results" : "for the next flag"}
-            />
-          )}
-          <p
-            className={`flags-feedback-slot flags-mobile-feedback ${
-              displayFeedback ? `flags-feedback ${feedbackClass}` : ""
-            }`}
-            role="status"
-            aria-live="polite"
-          >
-            {displayFeedback}
-          </p>
         </section>
-        <StatsPanel
-          session={session}
-          feedback={displayFeedback}
-          feedbackClass={feedbackClass}
-          busy={busy}
-          onNext={() => void next()}
-          nextRef={nextRef}
-          timeLeft={timeLeft}
-        />
-      </div>
-      {confirmAbandon && (
+      </GameShell>
+      {dialog === "abandon" && (
         <ConfirmDialog
           id="flags-abandon"
           title="Abandon this round?"
           cancelLabel="Keep playing"
           confirmLabel="Abandon round"
           busy={busy}
-          onCancel={() => setConfirmAbandon(false)}
+          onCancel={() => setDialog(null)}
           onConfirm={() => void abandonNow()}
         >
           This ends the round permanently. It will not count toward personal bests.
         </ConfirmDialog>
       )}
-    </div>
+      {dialog === "leave" && (
+        <ConfirmDialog
+          id="flags-leave"
+          title="Leave this timed round?"
+          cancelLabel="Keep playing"
+          confirmLabel="Leave"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => navigate("/flags")}
+        >
+          Timed rounds can't be paused: the clock keeps running while you are away.
+        </ConfirmDialog>
+      )}
+    </>
   );
 }
+
+function flagsReviewItems(data: FlagsSession): ReviewItem[] {
+  return data.entries.flatMap((entry) => {
+    const outcome = reviewOutcome(entry.outcome);
+    if (!outcome) return [];
+    const result =
+      outcome === "correct"
+        ? data.direction === "country_to_flag"
+          ? `Correct · ${attemptWord(entry.attempts)} try`
+          : "Correct"
+        : outcome === "skipped"
+          ? "Skipped"
+          : data.direction === "country_to_flag"
+            ? `Not solved · ${entry.attempts} attempts`
+            : "Not solved";
+    return [
+      {
+        id: entry.id,
+        prompt: (
+          <>
+            <span className="muted num">Q{entry.position} · </span>
+            {entry.name || "Catalog entry"}
+          </>
+        ),
+        outcome,
+        correctAnswer: outcome !== "correct" && data.direction === "flag_to_country" ? (entry.name ?? undefined) : undefined,
+        media: <FlagImage value={entry} label={entry.flagDescription || `Flag of ${entry.name ?? "this place"}`} className="review" />,
+        detail: (
+          <p className="muted text-sm">
+            {result} · <span className="num">{entry.points}</span> points
+            {entry.hintUsed ? " · region hint used (60 point maximum)" : ""}
+          </p>
+        ),
+      },
+    ];
+  });
+}
+
 function Results() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
@@ -1074,158 +1107,102 @@ function Results() {
   const { data, error, reload } = useLoad(() => api.flagsResults(id));
   if (error)
     return (
-      <div className="flags-shell">
+      <div className="geo-page">
         <ErrorBox message={error} retry={reload} />
       </div>
     );
   if (!data) return <Loading />;
-  const accuracy = data.total ? Math.round((data.correct / data.total) * 100) : 0;
-  const percent = (value: number) => (data.total ? Math.round((value / data.total) * 100) : 0);
-  const scorePercent = data.maxScore ? Math.round((data.score / data.maxScore) * 100) : 0;
-  const first = data.entries.filter((e) => e.outcome === "correct" && e.attempts === 1).length;
-  const second = data.entries.filter((e) => e.outcome === "correct" && e.attempts === 2).length;
-  const third = data.entries.filter((e) => e.outcome === "correct" && e.attempts === 3).length;
-  const reviewEntries = [...data.entries].sort((a, b) => b.points - a.points || a.position - b.position);
+  const round = data;
+  const ranked = round.ranked !== false && round.finalBadge !== "unranked" && !round.sampleSize;
+  const first = round.entries.filter((e) => e.outcome === "correct" && e.attempts === 1).length;
+  const second = round.entries.filter((e) => e.outcome === "correct" && e.attempts === 2).length;
+  const third = round.entries.filter((e) => e.outcome === "correct" && e.attempts === 3).length;
+  const reached = round.entries.filter((e) => e.outcome !== "pending").length;
+  async function replay() {
+    setReplaying(true);
+    const choice = choiceOf(round);
+    try {
+      const next = await api.flagsStart(round.direction, round.region, round.poolTier, requestId(), roundOptions(choice));
+      navigate(`/flags/session/${next.id}`);
+    } catch {
+      navigate(setupUrl("flags", choice));
+    }
+  }
   return (
-    <div className="flags-shell flags-results">
-      <header className="flags-heading">
-        <p className="eyebrow">ROUND COMPLETE · {directionName(data.direction)} · {regionLabel(data.region)}</p>
-        <h1 tabIndex={-1}>Your results</h1>
-        <p className={`result-badge is-${data.finalBadge ?? "done"}`}>{badgeText(data.finalBadge, endedOnTime(data))}</p>
-        <RoundTags scope={data.scope} pool={data.poolTier} picks={data.selectedCount} sample={data.sampleSize} limit={data.timeLimitSeconds} />
-      </header>
-      <div className="flags-result-grid">
-        <section className="card flags-result-score">
-          <div className="flags-result-score-heading">
-            <span>Final score</span>
-            <strong>
-              {data.score}
-              <small> / {data.maxScore}</small>
-            </strong>
-            <b>{scorePercent}% of maximum score</b>
-          </div>
-          <div className="flags-result-breakdown" aria-label="Round results">
-            <div>
-              <span>Correct</span>
-              <strong>
-                {data.correct}
-                <small> / {data.total}</small>
-              </strong>
-              <b>{percent(data.correct)}%</b>
-            </div>
-            <div>
-              <span>Incorrect</span>
-              <strong>
-                {data.incorrect}
-                <small> / {data.total}</small>
-              </strong>
-              <b>{percent(data.incorrect)}%</b>
-            </div>
-            <div>
-              <span>Skipped</span>
-              <strong>
-                {data.skipped}
-                <small> / {data.total}</small>
-              </strong>
-              <b>{percent(data.skipped)}%</b>
-            </div>
-            <div>
-              <span>Accuracy</span>
-              <strong>{accuracy}%</strong>
-              <b>
-                {data.correct} of {data.total} flags
-              </b>
-            </div>
-          </div>
-          <p className="flags-result-calculation">
-            Percentages use all flags in the round. Accuracy is correct / total; incorrect and skipped flags are not
-            correct.
-          </p>
-          <p>
-            Elapsed time: {formatTime(data.elapsedMs ?? 0)}
-            {data.timeLimitSeconds ? ` of ${data.timeLimitSeconds / 60}:00` : ""}. This is server time from the start of the round,
-            including feedback screens{data.timeLimitSeconds ? "" : " and time spent away"}. There is no speed bonus.
-          </p>
-          {data.direction === "country_to_flag" && (
-            <p>
-              Correct answer attempts: {first} first try · {second} second try · {third} third try.
+    <div className="geo-results">
+      <ResultsScreen
+        game="flags"
+        title="Flags results"
+        headline={`${directionName(round.direction)} · ${regionLabel(round.region)} · ${badgeText(round.finalBadge, endedOnTime(round))}`}
+        score={round.score}
+        scoreLabel={`Points of ${round.maxScore.toLocaleString("en-US")}`}
+        correct={round.correct}
+        total={round.total}
+        incorrect={round.incorrect}
+        skipped={round.skipped}
+        timeMs={round.elapsedMs ?? 0}
+        ranked={ranked}
+        newBest={round.finalBadge === "new_best"}
+        previousBest={previousBestScore(round.finalBadge, round.topFive, round.id)}
+        extra={[
+          ...(round.survival ? [{ label: "Flags survived", value: round.correct, icon: "heart" as const, tone: "flags" as const }] : []),
+          ...(round.direction === "country_to_flag"
+            ? [{ label: "First try", value: first, icon: "target" as const, hint: `${second} second · ${third} third try` }]
+            : [{ label: "Region hints", value: round.hintsUsed, icon: "map" as const }]),
+        ]}
+        onPlayAgain={() => void replay()}
+        playAgainBusy={replaying}
+        reviewMistakesTo={isDemo ? undefined : "/review"}
+        secondary={
+          <>
+            <Link className="secondary" to={setupUrl("flags", choiceOf(round))}>
+              Change settings
+            </Link>
+            <Link className="secondary" to="/games">
+              Other games
+            </Link>
+          </>
+        }
+        review={<ReviewList items={flagsReviewItems(round)} />}
+      >
+        <div className="geo-results-meta">
+          <RoundTags scope={round.scope} pool={round.poolTier} picks={round.selectedCount} sample={round.sampleSize} limit={round.timeLimitSeconds} survival={round.survival} />
+          {round.direction === "flag_to_country" && <p className="muted text-sm">Region hints used: {round.hintsUsed}.</p>}
+          {round.survival && reached < round.total && (
+            <p className="muted text-sm">
+              Survival ended after {reached} of {round.total} flags. Flags you never reached are left out.
             </p>
           )}
-          {data.direction === "flag_to_country" && <p>Region hints used: {data.hintsUsed}.</p>}
-          <p>Flags scores are separate from competitive XP.</p>
-        </section>
-        <section className="card">
-          <h2>{data.ranked === false ? "Practice round" : "Top five for this setup"}</h2>
-          {data.ranked === false ? (
-            <p>Random picks don't count for personal bests. Play the whole set to rank this setup.</p>
-          ) : data.topFive.length ? (
-            <ol className="flags-top-five">
-              {data.topFive.map((r, i) => (
-                <li key={r.id}>
-                  <b>#{i + 1}</b>
-                  <span>{r.score} points</span>
-                  <span>{formatTime(r.elapsedMs)}</span>
+          <p className="muted text-sm">
+            Time is server time from the start of the round{round.timeLimitSeconds ? ` (limit ${round.timeLimitSeconds / 60}:00)` : ""}. There is no speed bonus.
+          </p>
+        </div>
+        <XpEarned xpGained={round.xpGained} xpDetails={round.xpDetails} noXpReason={roundNoXpReason(round)} />
+        <section className="geo-top-five" aria-labelledby="flags-top-five">
+          <h2 id="flags-top-five" className="geo-section-title">
+            {ranked ? "Top five for this setup" : "Practice round"}
+          </h2>
+          {!ranked ? (
+            <p className="muted">Random picks don't count for personal bests. Play the whole set to rank this setup.</p>
+          ) : round.topFive.length ? (
+            <ol className="geo-top-five-list">
+              {round.topFive.map((run, index) => (
+                <li key={run.id} data-current={run.id === round.id || undefined}>
+                  <b className="num">#{index + 1}</b>
+                  <span className="num">{run.score} points</span>
+                  <span className="num muted">{formatTime(run.elapsedMs)}</span>
                 </li>
               ))}
             </ol>
           ) : (
-            <p>No completed runs yet.</p>
+            <p className="muted">No completed runs yet.</p>
           )}
         </section>
-      </div>
-      <section className="card flags-review">
-        <header>
-          <div>
-            <h2>Question review</h2>
-            <p>Sorted by points earned, highest first. Ties follow round order.</p>
-          </div>
-          <span>{data.total} flags</span>
-        </header>
-        <ol>
-          {reviewEntries.map((e) => (
-            <li key={e.id}>
-              <span className="flags-review-position">Q{e.position}</span>
-              <FlagImage value={e} label={e.flagDescription || "Flag"} className="review" />
-              <div>
-                <strong>{e.name || "Catalog entry"}</strong>
-                <p>
-                  {e.outcome === "correct"
-                    ? `Correct · ${e.attempts === 1 ? "first" : e.attempts === 2 ? "second" : "third"} try`
-                    : e.outcome === "skipped"
-                      ? "Skipped"
-                      : `Not solved · ${e.attempts} attempts`}{" "}
-                  · {e.points} points
-                </p>
-                {e.hintUsed && <small>Region hint used · 60 point maximum</small>}
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
-      <div className="flags-result-actions">
-        <button
-          className="primary"
-          disabled={replaying}
-          onClick={async () => {
-            setReplaying(true);
-            const choice = choiceOf(data);
-            try {
-              const next = await api.flagsStart(data.direction, data.region, data.poolTier, requestId(), roundOptions(choice));
-              navigate(`/flags/session/${next.id}`);
-            } catch {
-              navigate(setupUrl("flags", choice));
-            }
-          }}
-        >
-          {replaying ? "Preparing…" : "Play again"}
-        </button>
-        <Link className="secondary" to={setupUrl("flags", choiceOf(data))}>
-          Change settings
-        </Link>
-      </div>
+      </ResultsScreen>
     </div>
   );
 }
+
 function formatTime(ms: number) {
   const sec = Math.floor(ms / 1000);
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;

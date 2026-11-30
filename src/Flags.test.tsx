@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FlagsChoice, FlagsSession } from "./domain";
@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   flagsPause: vi.fn(),
   flagsView: vi.fn(),
   flagsNext: vi.fn(),
+  flagsResults: vi.fn(),
+  flagsStart: vi.fn(),
 }));
 vi.mock("./api", () => ({ isDemo: false, DEMO_UNAVAILABLE: "ONLINE_ONLY", api }));
 import Flags from "./Flags";
@@ -66,9 +68,18 @@ const session = (count: number): FlagsSession => ({
   choices: choices(count),
 });
 
-const play = async (count: number) => {
-  api.flagsResume.mockResolvedValue(session(count));
-  api.flagsPause.mockResolvedValue(session(count));
+const renderAt = (path: string) =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/flags/*" element={<Flags />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+const play = async (count: number, base: FlagsSession = session(count)) => {
+  api.flagsResume.mockResolvedValue(base);
+  api.flagsPause.mockResolvedValue({ ...base, paused: true, state: "paused" });
   api.flagsAnswer.mockReturnValue(new Promise(() => {}));
   render(
     <MemoryRouter initialEntries={["/flags/session/s1"]}>
@@ -96,7 +107,7 @@ afterEach(() => {
 it("numbers every flag, also in rounds with more than nine", async () => {
   await play(25);
   const grid = screen.getByRole("group", { name: "Flag options" });
-  const badges = [...grid.querySelectorAll(".flags-option-key")].map((badge) => badge.textContent);
+  const badges = [...grid.querySelectorAll(".geo-flag-option .keycap")].map((badge) => badge.textContent);
   expect(badges).toHaveLength(25);
   expect(badges[0]).toBe("1");
   expect(badges[24]).toBe("25");
@@ -157,15 +168,126 @@ it("does nothing when number keys are turned off", async () => {
   await play(6);
   press("2");
   expect(api.flagsAnswer).not.toHaveBeenCalled();
-  expect(document.querySelector(".flags-option-key")).toBeNull();
+  expect(document.querySelector(".geo-flag-option .keycap")).toBeNull();
 });
 
-it("keeps the sidebar feedback slot in place before any feedback", async () => {
+it("renders the flag options as answer cards inside the game shell with one roving tab stop", async () => {
   await play(6);
-  const slot = document.querySelector(".flags-stats .flags-feedback-slot");
+  const grid = screen.getByRole("group", { name: "Flag options" });
+  const buttons = within(grid).getAllByRole("button", { name: /^Flag option \d+$/ });
+  expect(buttons).toHaveLength(6);
+  expect(buttons.every((button) => button.classList.contains("answer"))).toBe(true);
+  expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
+  expect(screen.getByRole("heading", { level: 1, name: "Austria" })).toBeTruthy();
+  expect(screen.getByRole("progressbar", { name: "Flags answered" })).toBeTruthy();
+  expect(screen.getByText("Flag 1 of 6")).toBeTruthy();
+});
+
+it("reserves the feedback slot above the flag grid before any feedback", async () => {
+  await play(6);
+  const slot = document.querySelector(".geo-feedback-slot");
   expect(slot).not.toBeNull();
-  expect(slot).toHaveAttribute("role", "status");
-  expect(slot?.textContent).toBe("");
-  // The slot sits below the round numbers, so text appearing there cannot push them down.
-  expect(slot?.previousElementSibling?.tagName).toBe("DL");
+  const notice = slot?.querySelector(".geo-notice");
+  expect(notice).toHaveAttribute("role", "status");
+  expect(notice?.textContent).toBe("");
+  // The slot sits between the country name and the grid and has a reserved height, so feedback can't move the grid.
+  expect(slot?.nextElementSibling?.classList.contains("geo-flag-board")).toBe(true);
+});
+
+it("shows the correct flag after a miss and ends a survival round on it", async () => {
+  const base = { ...session(4), survival: true };
+  await play(4, base);
+  expect(screen.getByLabelText("1 of 1 lives left")).toBeTruthy();
+  expect(screen.getByText(/Survival · first miss ends/)).toBeTruthy();
+  const missed: FlagsSession = {
+    ...base,
+    answered: 1,
+    incorrect: 1,
+    current: { ...base.current!, outcome: "incorrect", attempts: 3, wrongChoiceIds: ["c1", "c3", "c4"], correctChoiceId: "c2" },
+    entries: [{ ...base.current!, outcome: "incorrect", attempts: 3, wrongChoiceIds: ["c1", "c3", "c4"], correctChoiceId: "c2" }],
+    actionResult: { type: "answer", outcome: "not_solved", remainingAttempts: 0 },
+  };
+  api.flagsAnswer.mockResolvedValueOnce(missed);
+  press("1");
+  expect(await screen.findByText("Not solved · 0 points.")).toBeTruthy();
+  expect(screen.getByText(/Flag of Austria \(flag 2, highlighted\)/)).toBeTruthy();
+  expect(screen.getByText(/this was your first miss/)).toBeTruthy();
+  expect(screen.getByLabelText("0 of 1 lives left")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "View results" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Flag option 2, Correct answer$/ })).toBeTruthy();
+});
+
+it("counts the streak only from server-confirmed outcomes", async () => {
+  const base = session(6);
+  const done = (position: number, outcome: "correct" | "incorrect") => ({ ...base.current!, id: `d${position}`, position, outcome, attempts: 1 });
+  await play(6, { ...base, answered: 4, entries: [done(1, "incorrect"), done(2, "correct"), done(3, "correct"), done(4, "correct")], current: { ...base.current!, position: 5 } });
+  expect(screen.getByText("3 in a row")).toBeTruthy();
+});
+
+it("pauses and resumes untimed rounds on the server and hides the flags while paused", async () => {
+  await play(6);
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await screen.findByRole("heading", { name: "Round paused" });
+  expect(api.flagsPause).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("group", { name: "Flag options" })).toBeNull();
+  press("2");
+  expect(api.flagsAnswer).not.toHaveBeenCalled();
+  api.flagsResume.mockResolvedValueOnce(session(6));
+  fireEvent.click(screen.getByRole("button", { name: /Resume round/ }));
+  await screen.findByRole("group", { name: "Flag options" });
+  expect(api.flagsResume).toHaveBeenCalledTimes(2);
+});
+
+it("never offers a pause in timed rounds and shows the server deadline", async () => {
+  const now = Date.now();
+  await play(6, {
+    ...session(6),
+    timeLimitSeconds: 300,
+    serverNow: new Date(now).toISOString(),
+    deadlineAt: new Date(now + 240_000).toISOString(),
+  });
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(screen.getByRole("timer")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
+});
+
+it("shows results with XP, mistakes first and replays the same survival setup", async () => {
+  const base = session(3);
+  const entry = (position: number, outcome: "correct" | "incorrect" | "pending", name: string) => ({
+    ...base.current!,
+    id: `e${position}`,
+    position,
+    name,
+    outcome,
+    attempts: outcome === "correct" ? 1 : outcome === "incorrect" ? 3 : 0,
+    points: outcome === "correct" ? 100 : 0,
+  });
+  api.flagsResults.mockResolvedValue({
+    ...base,
+    state: "completed",
+    survival: true,
+    answered: 2,
+    score: 100,
+    correct: 1,
+    incorrect: 1,
+    elapsedMs: 65_000,
+    finalBadge: "new_best",
+    topFive: [{ id: "s1", score: 100, maxScore: 300, elapsedMs: 65_000, correct: 1, incorrect: 1, skipped: 0, completedAt: "2026-11-30T10:00:00Z" }],
+    entries: [entry(1, "correct", "Austria"), entry(2, "incorrect", "Belgium")],
+    xpGained: 3,
+    current: null,
+  });
+  api.flagsStart.mockResolvedValue({ id: "s2" });
+  renderAt("/flags/results/s1");
+  expect(await screen.findByRole("heading", { level: 1, name: "Flags results" })).toBeTruthy();
+  expect(screen.getByText("New personal best")).toBeTruthy();
+  expect(screen.getByTestId("xp-earned")).toHaveTextContent("+3 XP");
+  expect(screen.getByText(/Survival ended after 2 of 3 flags/)).toBeTruthy();
+  const review = screen.getByRole("region", { name: "Your answer review" });
+  // The "Missed" filter is active: only the mistake is listed.
+  expect(within(review).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(review).getByText("Belgium")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Play again/ }));
+  await waitFor(() => expect(api.flagsStart).toHaveBeenCalledTimes(1));
+  expect(api.flagsStart.mock.calls[0][4]).toEqual({ scope: "all", picks: [], size: null, limit: null, survival: true });
 });

@@ -5,6 +5,8 @@ import {
   Summary, View, Country, ExplorerCountry, eligibleDifficulty, eligibleXP, expired, rank,
   score, shuffle, validateOption
 } from "./domain";
+import { levelFor, quizRoundXp } from "./progression";
+import { demoAwardXp, demoXpFor, demoXpTotal } from "./xp-demo";
 
 type Question = PlayableQuestion & {
   correct: string;
@@ -33,6 +35,8 @@ type Session = {
   pool: Question[];
   currentId: string | null;
   reviews: Review[];
+  /** XP awarded when the round finished (XP rules version 2). Missing on rounds finished before that. */
+  xpAwarded?: number;
 };
 type Store = {
   profile: Profile;
@@ -73,14 +77,27 @@ function stats(s: Session) {
     bestStreak,
     averageMs: s.reviews.length
       ? s.reviews.reduce((n, r) => n + r.responseMs, 0) / s.reviews.length : 0,
-    xp: s.status === "completed" ? eligibleXP(s.mode, correct, s.reviews.length) : 0
+    // Rounds finished before XP rules version 2 keep the XP they earned then.
+    xp: s.status !== "completed" ? 0 : s.xpAwarded ?? eligibleXP(s.mode, correct, s.reviews.length)
   };
 }
+/** Same set as on the server: mode, difficulty, topics, country and length. */
+const quizSetKey = (s: Session) =>
+  [s.mode, s.difficulty, [...(s.categories ?? [])].sort().join(",") || "*", s.country ?? "*", s.questionCount ?? "*"].join("|");
 function finish(s: Session) {
   if (s.status === "completed" || s.status === "abandoned") return;
   s.status = "completed";
   s.currentId = null;
   s.version++;
+  const correctByDifficulty: Partial<Record<Difficulty, number>> = {};
+  for (const review of s.reviews) {
+    const difficulty = s.pool.find((q) => q.id === review.questionId)?.difficulty;
+    if (review.correct && difficulty) correctByDifficulty[difficulty] = (correctByDifficulty[difficulty] ?? 0) + 1;
+  }
+  const round = quizRoundXp({
+    practice: s.mode === "practice", answered: s.reviews.length, correctByDifficulty, bestStreak: stats(s).bestStreak,
+  });
+  s.xpAwarded = demoAwardXp("quiz", s.id, quizSetKey(s), round)?.xp ?? 0;
 }
 function selectNext(s: Session) {
   if (isClosed(s)) return;
@@ -114,7 +131,8 @@ function render(s: Session): View {
     } : null,
     feedback: s.status === "showing_feedback" ? s.reviews.at(-1) ?? null : null,
     reviews: s.status === "completed" ? s.reviews : [],
-    stats: stats(s), total: s.pool.length, answered: s.reviews.length
+    stats: stats(s), total: s.pool.length, answered: s.reviews.length,
+    ...(s.status === "completed" ? demoXpFor("quiz", s.id) : { xpGained: 0, xpDetails: {} })
   };
 }
 
@@ -248,13 +266,16 @@ export const demo = {
     const since = period === "week" ? Date.now() - 7 * 86_400_000 : 0;
     const done = data.sessions.filter(s => s.status === "completed");
     const scored = done.filter(s => s.mode !== "practice");
-    const xp = scored.reduce((n, s) => n + stats(s).xp, 0);
-    const points = scored.filter(s => Date.parse(s.createdAt) >= since).reduce((n, s) => n + stats(s).xp, 0);
+    // Quiz XP from the rounds themselves (older rounds keep their XP), the other games from the XP ledger.
+    const others = ["flags", "capitals", "recall"] as const;
+    const xp = scored.reduce((n, s) => n + stats(s).xp, 0) + demoXpTotal([...others]);
+    const points = scored.filter(s => Date.parse(s.createdAt) >= since).reduce((n, s) => n + stats(s).xp, 0)
+      + demoXpTotal([...others], since);
     const correct = scored.reduce((n, s) => n + stats(s).correct, 0);
     const answered = scored.reduce((n, s) => n + s.reviews.length, 0);
     const you = {
       rank: points > 0 ? 1 : null, username: data.profile.username, avatar: data.profile.avatar, xp, points,
-      level: 1 + Math.floor(xp / 500), games: done.length,
+      level: levelFor(xp), games: done.length,
       accuracy: answered ? Math.round((100 * correct) / answered) : null,
       bestStreak: Math.max(0, ...data.sessions.map(s => stats(s).bestStreak)), dailyStreak: 0,
       lastPlayedAt: done.map(s => s.createdAt).sort().at(-1) ?? null, isYou: true
@@ -269,7 +290,7 @@ export const demo = {
     for (const s of competitive) best[s.mode] = Math.max(best[s.mode] ?? 0, stats(s).score);
     const profile = {
       ...data.profile,
-      xp: competitive.reduce((n, s) => n + stats(s).xp, 0)
+      xp: competitive.reduce((n, s) => n + stats(s).xp, 0) + demoXpTotal(["flags", "capitals", "recall"])
     };
     const sessions: Summary[] = [...data.sessions].sort((a, b) => {
       const active = (s: Session) =>
