@@ -737,9 +737,6 @@ function FlagCell({
       }}
     >
       <FlagPicture url={choice.flagSvgUrl} label="" />
-      <span className="ph-geo-cell-num" aria-hidden="true">
-        {number}
-      </span>
       {status !== "open" && (
         <span className="ph-geo-cell-mark" aria-hidden="true">
           <Icon name={status === "wrong" ? "close" : "check"} size={16} />

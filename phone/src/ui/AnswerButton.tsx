@@ -32,26 +32,21 @@ const stateTag: Record<AnswerState, string> = {
  * Pressing gives a light "select" haptic; the screen fires correct/wrong once the server answered.
  */
 export function AnswerButton({
-  index,
   state = "idle",
   onSelect,
   disabled,
-  badge = "letter",
   detail,
   children,
 }: {
-  /** 0-based position; shown as A, B, C, D (or 1–4 with badge="number"). */
+  /** 0-based position in the list (kept for callers; phones answer by tapping, so no key badge is shown). */
   index: number;
   state?: AnswerState;
   onSelect: () => void;
   disabled?: boolean;
-  /** Key badge style; "none" hides it (e.g. flag images in a grid). */
-  badge?: "letter" | "number" | "none";
   /** Optional second line (e.g. the region), shown smaller. */
   detail?: ReactNode;
   children: ReactNode;
 }) {
-  const key = badge === "number" ? String(index + 1) : String.fromCharCode(65 + index);
   const mark =
     state === "correct" || state === "missed" ? "checkCircle" : state === "wrong" ? "warning" : null;
   return (
@@ -65,11 +60,6 @@ export function AnswerButton({
       }}
       disabled={disabled || state !== "idle"}
     >
-      {badge !== "none" && (
-        <span className="ph-answer-key" aria-hidden="true">
-          {key}
-        </span>
-      )}
       <span className="ph-answer-label">
         {children}
         {detail && <small className="ph-answer-detail">{detail}</small>}

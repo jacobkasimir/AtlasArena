@@ -81,9 +81,6 @@
   user-select: none; -webkit-user-select: none; }
 .ph-geo-cell:active:not(:disabled) { background: rgb(var(--c-raised)); transform: scale(.98); }
 .ph-geo-cell:disabled { cursor: default; }
-.ph-geo-cell-num { position: absolute; top: .2rem; left: .2rem; min-width: 1.35rem; padding: 0 .25rem; border-radius: .35rem;
-  font-size: .7rem; font-weight: 800; line-height: 1.35rem; text-align: center;
-  background: rgb(var(--c-bg) / .85); color: rgb(var(--c-muted)); }
 .ph-geo-cell-mark { display: flex; align-items: center; justify-content: center; gap: .2rem; font-size: .74rem; font-weight: 800;
   line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
 .ph-geo-cell[data-status="wrong"] { border-color: rgb(var(--c-danger)); border-style: dashed; }

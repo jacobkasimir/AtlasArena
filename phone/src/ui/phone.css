@@ -171,15 +171,11 @@ html[data-keyboard="open"] { --ph-tabbar-height: 0px; }
   .ph-answer-spinner { flex: none; color: rgb(var(--c-mint)); }
   .ph-answer[data-state="correct"] { color: rgb(var(--c-text)); animation: ph-pop .32s cubic-bezier(.3, 1.5, .5, 1); }
   .ph-answer[data-state="correct"] .ph-answer-mark, .ph-answer[data-state="missed"] .ph-answer-mark { color: rgb(var(--c-success)); }
-  .ph-answer[data-state="correct"] .ph-answer-key { background: rgb(var(--c-success)); color: rgb(var(--c-bg)); }
   .ph-answer[data-state="wrong"] { animation: ph-shake .36s ease-in-out; }
   .ph-answer[data-state="wrong"] .ph-answer-mark { color: rgb(var(--c-danger)); }
-  .ph-answer[data-state="wrong"] .ph-answer-key { background: rgb(var(--c-danger)); color: rgb(var(--c-bg)); }
   .ph-answer[data-state="missed"] { animation: ph-glow 1s ease-out .25s 1; }
   .ph-answer[data-state="idle"]:disabled { opacity: .7; }
   .ph-answer:disabled { cursor: default; }
-  .ph-answer-key { flex: none; display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: .55rem;
-    background: rgb(var(--c-raised)); color: rgb(var(--c-muted)); font-size: .85rem; font-weight: 800; }
   .ph-answer-label { flex: 1; }
   .ph-answer-mark { flex: none; }
   .ph-answer[data-state="selected"] { border-color: rgb(var(--c-mint)); }

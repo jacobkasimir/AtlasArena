@@ -36,7 +36,7 @@
 
 .brand-link { display: flex; align-items: center; gap: .6rem; min-width: 0; border-radius: var(--r-md); }
 .brand-mark { width: 36px; height: 36px; object-fit: contain; flex: none; }
-.brand-wordmark { display: block; width: clamp(120px, 16vw, 168px); height: auto; max-height: 36px; object-fit: contain; }
+.brand-wordmark { width: clamp(120px, 16vw, 168px); height: auto; max-height: 36px; object-fit: contain; }
 
 /* ---- Sidebar (≥ 900 px) ---- */
 .app-sidebar { display: none; }

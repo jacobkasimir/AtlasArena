@@ -86,7 +86,7 @@ phone/
 | `Card { as }` · `LinkCard { to, title, text, icon, tone, trailing }` · `ActionCard { onClick, … }` · `Section { title }` | surfaces, ≥ 64 px tappable rows, titled groups (h2) |
 | `Chip { pressed, onToggle }` in `ChipGroup { label }` | toggles with `aria-pressed` |
 | `ProgressBar { value, max, label, showValue }` | round progress (`role="progressbar"`) |
-| `AnswerList { layout: "list"\|"grid", label }` + `AnswerButton { index, state, onSelect, badge: "letter"\|"number"\|"none", detail }` | multiple choice (≥ 64 px, press-down, `select` haptic built in); `state`: `idle`/`selected` (spinner)/`correct` (pop)/`wrong` (shake)/`missed` (glow), shown as colour + icon + word and announced as text; layout from `usePhonePrefs().answerLayout` |
+| `AnswerList { layout: "list"\|"grid", label }` + `AnswerButton { index, state, onSelect, detail }` | multiple choice (≥ 64 px, answer text only – no A–D/1–4 key badge, phones answer by tapping; press-down, `select` haptic built in); `state`: `idle`/`selected` (spinner)/`correct` (pop)/`wrong` (shake)/`missed` (glow), shown as colour + icon + word and announced as text; layout from `usePhonePrefs().answerLayout` |
 | `TextField { label, hint, …input props }` | 16 px text (no iOS zoom); pass `inputMode`, `enterKeyHint`, `autoCapitalize="none"`, `autoCorrect="off"`, `spellCheck={false}` for typing games |
 | `ActionBar { label }` | sticky primary actions |
 | `BottomSheet { open, onClose, title, footer, closeOnBack, canClose }` | options/confirmations; Esc, × , backdrop and the device Back button close it; focus trap via `src/useDialog.ts` |

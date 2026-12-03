@@ -163,10 +163,10 @@ function Layout() {
   const isActivePath = (to: string, isActive: boolean) => isActive || (to === "/games" && isPlayPath(location.pathname));
   const brand = (
     <Link to="/home" className="brand-link" aria-label="Atlas Arena – Home">
-      <img className="brand-mark logo-light" src="/icons/light-transparent.png" alt="" />
-      <img className="brand-mark logo-dark" src="/icons/dark.png" alt="" />
-      <img className="brand-wordmark wordmark-light" src="/icons/text_light-transparent.png" alt="" />
-      <img className="brand-wordmark wordmark-dark" src="/icons/text_dark.png" alt="" />
+      <img className="brand-mark logo-light" src="/icons/logo-light.png" alt="" />
+      <img className="brand-mark logo-dark" src="/icons/logo-dark.png" alt="" />
+      <img className="brand-wordmark wordmark-light" src="/icons/wordmark-light.png" alt="" />
+      <img className="brand-wordmark wordmark-dark" src="/icons/wordmark-dark.png" alt="" />
     </Link>
   );
   return (
