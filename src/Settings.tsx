@@ -18,7 +18,7 @@ import {
 } from "./prefs";
 import { ShortcutList } from "./shortcuts";
 import { playSound } from "./sound";
-import { applyTheme } from "./theme";
+import { ThemeChoice, saveTheme, useTheme } from "./theme";
 import {
   ViewMode,
   detectPhone,
@@ -33,13 +33,9 @@ import {
 export { applyTheme } from "./theme";
 
 export function ThemeControl() {
-  const [theme, setTheme] = useState(localStorage.getItem("atlas-theme") ?? "system");
-  const choose = (value: string) => {
-    setTheme(value);
-    if (value === "system") localStorage.removeItem("atlas-theme");
-    else localStorage.setItem("atlas-theme", value);
-    applyTheme(value);
-  };
+  // Shared with the top-bar toggle: both read and write through src/theme.ts.
+  const { choice: theme } = useTheme();
+  const choose = (value: ThemeChoice) => saveTheme(value);
   return (
     <div className="theme-control">
       <div>

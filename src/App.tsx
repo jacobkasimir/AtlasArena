@@ -5,6 +5,7 @@ import { api, configurationError, isDemo, supabase } from "./api";
 import { ErrorBox, Loading, OfflineBanner } from "./components";
 import { PhoneSuggestion } from "./PhoneSuggestion";
 import { ProfileMenu } from "./ProfileMenu";
+import { ThemeToggle } from "./ThemeToggle";
 
 import { Auth, AuthRedirect, Onboarding, Protected } from "./Auth";
 import PlayerWindow from "./PlayerWindow";
@@ -231,6 +232,7 @@ function Layout() {
             <div className="topbar-brand">{brand}</div>
             {identity && (
               <div className="topbar-actions">
+                <ThemeToggle />
                 <Link className="primary play-now" to={playNow} aria-label="Play now">
                   <Icon name="play" size={16} />
                   <span className="play-now-text">Play now</span>
