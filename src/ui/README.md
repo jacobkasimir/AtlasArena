@@ -33,10 +33,19 @@ Buttons: `.primary` / `.secondary` / `.danger-button` plus `.btn-lg`, `.btn-xl`,
 | hooks / helpers | `useReducedMotion()`, `useCountUp(value, {from, durationMs, delayMs})`, `formatDuration(ms)`, `percentOf(a,b)`, `gameLabels`, `type GameKey` (= keys of `games` in icons.tsx). |
 
 ## Navigation (`nav.ts`, used by `App.tsx`)
-Header: Home `/home` · Play `/games` · Explorer · Challenges `/challenges` · Achievements `/achievements` ·
-Statistics `/statistics`, then **Play now** (last game opened on this device → its setup restores the remembered
-setup; else `/quiz`), Settings icon, player panel, sign-in/out. Below 900 px the header links hide and bottom tabs
-show Home · Play · Explorer · Challenges · Statistics. `/profile#statistics` and `#achievements` redirect.
+Desktop (≥ 900 px): a sticky **sidebar** with Home `/home` · Play `/games` · Explorer · Challenges `/challenges` ·
+Achievements `/achievements` · Statistics `/statistics`, and Admin (admins) · Settings · Collapse in its footer. The
+collapsed icon rail is remembered on this device (`readSidebarCollapsed`/`writeSidebarCollapsed`) and is always used
+between 900 and 1179 px. The slim top bar holds **Play now** (last game opened on this device → its setup restores the
+remembered setup; else `/quiz`) and the account menu (`src/ProfileMenu.tsx`: Player overview → player panel, Profile,
+Achievements, Settings, Admin, sign in / sign out). Below 900 px the sidebar hides, the top bar shows the brand, and
+bottom tabs show Home · Play · Explorer · Challenges · Statistics. `/profile#statistics` and `#achievements` redirect.
+
+## Shared component layer (`system.css`)
+Loaded last by `main.tsx`: app shell, menus (`.menu-panel`, `.menu-item`), form controls (hover/focus/disabled/
+`aria-invalid` and `:user-invalid` error states, one select chevron), button states, the single `.segmented`
+definition and one backdrop/surface/entrance for every dialog. Style new controls with these classes instead of a
+one-off variant.
 
 ## Interim pages (replace them)
 `src/Games.tsx` and `src/Challenges.tsx` → package B; `src/AchievementsPage.tsx` and `src/StatisticsPage.tsx` →

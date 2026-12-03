@@ -5,6 +5,7 @@ import App from "./App";
 import "./style.css";
 import "./prefs.css";
 import "./desktop-fixes.css";
+import "./ui/system.css";
 import { track } from "./analytics";
 import { applyDocumentPrefs } from "./prefs";
 import { ShortcutOverlay } from "./shortcuts";

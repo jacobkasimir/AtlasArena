@@ -4,7 +4,7 @@ import { getPrefs } from "../prefs";
 
 export type NavItem = { to: string; label: string; icon: IconName };
 
-/** Header navigation (desktop ≥ 900 px). Settings, the player panel and Admin sit separately on the right. */
+/** Sidebar navigation (desktop ≥ 900 px). Admin and Settings sit in the sidebar footer; account actions in the profile menu. */
 export const primaryNav: NavItem[] = [
   { to: "/home", label: "Home", icon: "home" },
   { to: "/games", label: "Play", icon: "gamepad" },
@@ -14,7 +14,7 @@ export const primaryNav: NavItem[] = [
   { to: "/statistics", label: "Statistics", icon: "chart" },
 ];
 
-/** Bottom tabs for narrow widths; Achievements and Settings are reached through the player panel / header icon. */
+/** Bottom tabs for narrow widths; Achievements, Settings and Admin are reached through the profile menu. */
 export const bottomTabs: NavItem[] = primaryNav.filter((item) => item.to !== "/achievements");
 
 /** Games whose setup screen "Play now" can reopen. */
@@ -57,6 +57,25 @@ export function playNowPath(storage: Pick<Storage, "getItem"> | undefined = safe
     return game && (playableGames as readonly string[]).includes(game) ? `/${game}` : "/quiz";
   } catch {
     return "/quiz";
+  }
+}
+
+const SIDEBAR_KEY = "atlas-sidebar";
+
+/** Device-local: whether the desktop sidebar is collapsed to an icon rail. */
+export function readSidebarCollapsed(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): boolean {
+  try {
+    return storage?.getItem(SIDEBAR_KEY) === "collapsed";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSidebarCollapsed(collapsed: boolean, storage: Pick<Storage, "setItem"> | undefined = safeStorage()) {
+  try {
+    storage?.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
+  } catch {
+    /* storage unavailable */
   }
 }
 

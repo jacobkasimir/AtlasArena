@@ -413,6 +413,45 @@ html[data-keyboard="open"] { --ph-tabbar-height: 0px; }
   }
 }
 
+/* ======================= Refinements (design pass) =======================
+ * Interaction states the base components lacked: field focus/error/disabled, transitions, pointer hover,
+ * one backdrop for sheets (same tone as the desktop dialogs). Motion is switched off by the rules below. */
+@layer components {
+  .ph-input { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+  .ph-input:focus-visible { outline: none; border-color: rgb(var(--c-focus)); box-shadow: 0 0 0 3px rgb(var(--c-focus) / .28);
+    background: rgb(var(--c-bg) / .9); }
+  .ph-input:disabled { opacity: .55; }
+  .ph-input[aria-invalid="true"], .ph-input:user-invalid { border-color: rgb(var(--c-danger) / .85); }
+  .ph-input[aria-invalid="true"]:focus-visible, .ph-input:user-invalid:focus-visible { box-shadow: 0 0 0 3px rgb(var(--c-danger) / .22); }
+  html[data-contrast="more"] .ph-input { border-color: rgb(var(--c-line) / .8); }
+
+  .ph-btn, .ph-chip, .ph-link-card, .ph-icon-btn {
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .07s ease-out; }
+  .ph-btn-ghost:active:not(:disabled) { background: rgb(var(--c-raised)); }
+  .ph-btn-danger:active:not(:disabled) { background: rgb(var(--c-danger) / .2); }
+  .ph-chip:active:not(:disabled) { transform: scale(.97); }
+  .ph-chip:disabled { opacity: .5; }
+  .ph-segment:active:not(:disabled) { color: rgb(var(--c-text)); }
+
+  /* Mouse and trackpad (tablets with a pointer, the desktop browser): visible hover like the desktop app. */
+  @media (hover: hover) and (pointer: fine) {
+    .ph-btn-secondary:hover:not(:disabled), .ph-link-card:hover, .ph-chip:hover:not(:disabled) { border-color: rgb(var(--c-line) / .5); }
+    .ph-btn-ghost:hover:not(:disabled), .ph-icon-btn:hover { background: rgb(var(--c-raised)); }
+    .ph-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
+    .ph-segment:hover:not(:disabled) { color: rgb(var(--c-text)); }
+    .ph-tab:hover { color: rgb(var(--c-text)); }
+  }
+
+  .ph-sheet-backdrop { background: rgb(3 7 18 / .6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    animation: ph-fade .2s ease-out; }
+  .ph-sheet { border: 1px solid rgb(var(--c-line) / .2); border-bottom: 0; }
+  @keyframes ph-fade { from { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ph-input, .ph-chip, .ph-link-card, .ph-icon-btn, .ph-sheet-backdrop { animation: none; transition: none; }
+}
+html[data-motion="reduce"] :is(.ph-sheet, .ph-sheet-backdrop, .ph-btn, .ph-chip, .ph-link-card, .ph-input) { animation: none !important; transition: none !important; }
+
 @media (prefers-reduced-motion: reduce) {
   .ph-sheet, .ph-spinner, .ph-progress-fill, .ph-btn { animation: none; transition: none; }
 }

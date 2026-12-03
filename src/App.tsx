@@ -1,17 +1,25 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Icon } from "./icons";
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, configurationError, isDemo, supabase } from "./api";
 import { ErrorBox, Loading, OfflineBanner } from "./components";
 import { PhoneSuggestion } from "./PhoneSuggestion";
-import { avatars } from "./domain";
+import { ProfileMenu } from "./ProfileMenu";
 
 import { Auth, AuthRedirect, Onboarding, Protected } from "./Auth";
 import PlayerWindow from "./PlayerWindow";
 import { ProfilePage } from "./Profile";
 import { Settings } from "./Settings";
 import { PageTransition } from "./ui/PageTransition";
-import { bottomTabs, isPlayPath, playNowPath, primaryNav, rememberGame } from "./ui/nav";
+import {
+  bottomTabs,
+  isPlayPath,
+  playNowPath,
+  primaryNav,
+  readSidebarCollapsed,
+  rememberGame,
+  writeSidebarCollapsed,
+} from "./ui/nav";
 
 const Admin = lazy(() => import("./Admin"));
 const Explorer = lazy(() => import("./Explorer"));
@@ -43,7 +51,12 @@ function Layout() {
     isAdmin: boolean;
     userId: string;
   } | null>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSidebarCollapsed());
+  const toggleSidebar = () =>
+    setSidebarCollapsed((value) => {
+      writeSidebarCollapsed(!value);
+      return !value;
+    });
   useEffect(() => {
     let live = true;
     if (isDemo) {
@@ -147,131 +160,142 @@ function Layout() {
   }, []);
   const updateProfileIdentity = (username: string, avatar: number) =>
     setIdentity((current) => (current ? { ...current, username, avatar } : current));
+  const isActivePath = (to: string, isActive: boolean) => isActive || (to === "/games" && isPlayPath(location.pathname));
+  const brand = (
+    <Link to="/home" className="brand-link" aria-label="Atlas Arena – Home">
+      <img className="brand-mark logo-light" src="/icons/light-transparent.png" alt="" />
+      <img className="brand-mark logo-dark" src="/icons/dark.png" alt="" />
+      <img className="brand-wordmark wordmark-light" src="/icons/text_light-transparent.png" alt="" />
+      <img className="brand-wordmark wordmark-dark" src="/icons/text_dark.png" alt="" />
+    </Link>
+  );
   return (
-    <>
+    <div className={`app-frame${identity ? " has-sidebar" : ""}${sidebarCollapsed ? " is-collapsed" : ""}`}>
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <header className="app-header border-b border-line/15">
-        <div className="shell topbar">
-          <Link to="/home" className="brand-link" aria-label="Atlas Arena – Home">
-            <img className="brand-mark logo-light" src="/icons/light-transparent.png" alt="" />
-            <img className="brand-mark logo-dark" src="/icons/dark.png" alt="" />
-            <img className="brand-wordmark wordmark-light" src="/icons/text_light-transparent.png" alt="" />
-            <img className="brand-wordmark wordmark-dark" src="/icons/text_dark.png" alt="" />
-          </Link>
-          {identity && (
-            <nav aria-label="Primary" className="topbar-nav">
-              {primaryNav.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `topbar-link${isActive || (item.to === "/games" && isPlayPath(location.pathname)) ? " active" : ""}`
-                  }
-                >
-                  <Icon name={item.icon} size={18} />
-                  {item.label}
-                </NavLink>
-              ))}
-              {identity.isAdmin && (
-                <NavLink className="admin-nav-link" to="/admin" aria-label="Admin area">
-                  Admin
-                </NavLink>
-              )}
-            </nav>
-          )}
-          {identity && (
-            <div className="topbar-actions">
-              <Link className="primary play-now" to={playNow} aria-label="Play now">
-                <Icon name="play" size={16} />
-                <span className="play-now-text">Play now</span>
-              </Link>
-              <NavLink className="topbar-icon" to="/settings" aria-label="Settings" title="Settings">
-                <Icon name="gear" size={21} />
+      {identity && (
+        <aside className="app-sidebar" aria-label="Sidebar">
+          <div className="sidebar-brand">{brand}</div>
+          <nav aria-label="Primary" className="sidebar-nav">
+            {primaryNav.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={({ isActive }) => `sidebar-link${isActivePath(item.to, isActive) ? " active" : ""}`}
+              >
+                <Icon name={item.icon} size={20} />
+                <span className="sidebar-label">{item.label}</span>
               </NavLink>
-              <div className="player-controls">
-                <button
-                  ref={menuButtonRef}
-                  className="user-menu-button"
-                  aria-label={`Open player panel for ${identity.username}`}
-                  aria-expanded={playerWindow}
-                  aria-haspopup="dialog"
-                  onClick={() => {
+            ))}
+          </nav>
+          <div className="sidebar-footer">
+            {identity.isAdmin && (
+              <NavLink
+                className={({ isActive }) => `sidebar-link${isActive ? " active" : ""}`}
+                to="/admin"
+                aria-label="Admin area"
+                title={sidebarCollapsed ? "Admin" : undefined}
+              >
+                <Icon name="shield" size={20} />
+                <span className="sidebar-label">Admin</span>
+              </NavLink>
+            )}
+            <NavLink
+              className={({ isActive }) => `sidebar-link${isActive ? " active" : ""}`}
+              to="/settings"
+              aria-label="Settings"
+              title={sidebarCollapsed ? "Settings" : undefined}
+            >
+              <Icon name="gear" size={20} />
+              <span className="sidebar-label">Settings</span>
+            </NavLink>
+            <button
+              type="button"
+              className="sidebar-collapse"
+              aria-pressed={sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={toggleSidebar}
+            >
+              <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} size={18} />
+              <span className="sidebar-label">Collapse</span>
+            </button>
+          </div>
+        </aside>
+      )}
+      <div className="app-column">
+        <header className="app-header">
+          <div className="shell topbar">
+            <div className="topbar-brand">{brand}</div>
+            {identity && (
+              <div className="topbar-actions">
+                <Link className="primary play-now" to={playNow} aria-label="Play now">
+                  <Icon name="play" size={16} />
+                  <span className="play-now-text">Play now</span>
+                </Link>
+                <ProfileMenu
+                  identity={identity}
+                  isDemo={isDemo}
+                  playerPanelOpen={playerWindow}
+                  onOpenPlayerPanel={() => {
                     setConfirmAccountAction(false);
                     setMenuMessage("");
                     setPlayerWindow(true);
                   }}
-                >
-                  <span className="player-avatar" aria-hidden="true">
-                    {avatars[identity.avatar] ?? avatars[0]}
-                  </span>
-                  <span className="user-name">{identity.username}</span>
-                </button>
-                {!isDemo && (
-                  <button
-                    className="account-action-icon"
-                    type="button"
-                    aria-label={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
-                    title={identity.isAnonymous ? "Sign in or link an account" : "Sign out"}
-                    onClick={() => {
-                      setMenuMessage("");
-                      setConfirmAccountAction(true);
-                      setPlayerWindow(true);
-                    }}
-                  >
-                    <Icon name={identity.isAnonymous ? "login" : "logout"} size={19} />
-                  </button>
-                )}
+                  onAccountAction={() => {
+                    setMenuMessage("");
+                    setConfirmAccountAction(true);
+                    setPlayerWindow(true);
+                  }}
+                />
               </div>
-            </div>
-          )}
-        </div>
-      </header>
-      {identity && playerWindow && (
-        <PlayerWindow
-          identity={identity}
-          confirming={confirmAccountAction}
-          setConfirming={setConfirmAccountAction}
-          message={menuMessage}
-          onProfileUpdated={updateProfileIdentity}
-          onClose={closePlayerWindow}
-          onConfirm={confirmAccountChange}
-        />
-      )}
-      {isDemo && (
-        <div className="demo-banner">
-          LOCAL DEMO · Progress stays in this browser · Public, unverified sample questions
-        </div>
-      )}
-      {identity && (
-        <nav className="bottom-tabs" aria-label="Sections">
-          {bottomTabs.map((tab) => (
-            <NavLink
-              key={tab.to}
-              to={tab.to}
-              className={({ isActive }) => (isActive || (tab.to === "/games" && isPlayPath(location.pathname)) ? "active" : "")}
-            >
-              <Icon name={tab.icon} size={21} />
-              {tab.label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
-      <OfflineBanner />
-      <PhoneSuggestion />
-      <main id="main" className="shell py-8 md:py-12">
-        <Suspense fallback={<Loading />}>
-          <PageTransition>
-            <Outlet context={{ onProfileUpdated: updateProfileIdentity, isAdmin: Boolean(identity?.isAdmin) }} />
-          </PageTransition>
-        </Suspense>
-      </main>
-      <footer className="shell py-8 text-sm muted border-t border-line/15">
-        Built for curious minds. No ads. No public chat.
-        <span className="block mt-2">Every quiz question is checked against a source before it goes live.</span>
-      </footer>
-    </>
+            )}
+          </div>
+        </header>
+        {identity && playerWindow && (
+          <PlayerWindow
+            identity={identity}
+            confirming={confirmAccountAction}
+            setConfirming={setConfirmAccountAction}
+            message={menuMessage}
+            onProfileUpdated={updateProfileIdentity}
+            onClose={closePlayerWindow}
+            onConfirm={confirmAccountChange}
+          />
+        )}
+        {isDemo && (
+          <div className="demo-banner">
+            <Icon name="info" size={16} />
+            <span>Local demo · Progress stays in this browser · Public, unverified sample questions</span>
+          </div>
+        )}
+        {identity && (
+          <nav className="bottom-tabs" aria-label="Sections">
+            {bottomTabs.map((tab) => (
+              <NavLink key={tab.to} to={tab.to} className={({ isActive }) => (isActivePath(tab.to, isActive) ? "active" : "")}>
+                <Icon name={tab.icon} size={21} />
+                {tab.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
+        <OfflineBanner />
+        <PhoneSuggestion />
+        <main id="main" className="shell app-main">
+          <Suspense fallback={<Loading />}>
+            <PageTransition>
+              <Outlet context={{ onProfileUpdated: updateProfileIdentity, isAdmin: Boolean(identity?.isAdmin) }} />
+            </PageTransition>
+          </Suspense>
+        </main>
+        <footer className="shell app-footer">
+          <span>Built for curious minds. No ads. No public chat.</span>
+          <span>Every quiz question is checked against a source before it goes live.</span>
+        </footer>
+      </div>
+    </div>
   );
 }
 
