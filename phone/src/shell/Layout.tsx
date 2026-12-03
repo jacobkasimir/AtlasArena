@@ -26,6 +26,7 @@ export function PhoneLayout() {
   const section = location.pathname.split("/")[1] ?? "";
   const hideTabBar = chrome?.hideTabBar ?? false;
   const back = chrome?.back;
+  const bare = location.pathname === "/" && !back;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -73,7 +74,8 @@ export function PhoneLayout() {
           >
             Skip to content
           </a>
-          <header className="ph-topbar">
+          {/* Home reads like a phone home screen: no app-name bar (the h1 stays, visually hidden). */}
+          <header className={`ph-topbar${bare ? " is-bare" : ""}`}>
             {back ? (
               typeof back === "string" ? (
                 <Link to={back} className="ph-icon-btn" aria-label="Back">

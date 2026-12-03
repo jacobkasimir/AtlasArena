@@ -5,7 +5,7 @@
 .ph-quiz-record dt { color: rgb(var(--c-muted)); font-size: .85rem; }
 .ph-quiz-record dd { margin: 0; font-size: 1.35rem; font-weight: 800; }
 
-/* Play: fills the visible height so the answers and "Next" land in the lower, thumb-friendly part. */
+/* Play: status panel on top, the question and its answers right under it; "Next" sticks to the bottom. */
 .ph-quiz-play {
   display: flex; flex-direction: column; gap: .85rem;
   min-height: calc(var(--ph-viewport-height) - var(--ph-topbar-height) - var(--ph-safe-top) - 2.5rem);
@@ -33,8 +33,15 @@
 .ph-quiz-timer-paused { display: inline-flex; align-items: center; gap: .35rem; font-size: .9rem; }
 .ph-quiz-score-value { display: inline-block; }
 
-.ph-quiz-stage { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.1rem; }
-.ph-quiz-prompt { font-size: 1.3rem; line-height: 1.3; font-weight: 800; overflow-wrap: anywhere; }
+/* One compact panel for difficulty, score, streak, "Question n of m" and the timer. */
+.ph-quiz-status { display: grid; gap: .7rem; padding: .8rem .9rem; border-radius: var(--ph-radius);
+  background: rgb(var(--c-surface)); border: 1px solid rgb(var(--c-line) / .17); }
+html[data-contrast="more"] .ph-quiz-status { border-color: rgb(var(--c-line) / .6); }
+.ph-quiz-status .ph-quiz-hud { justify-content: space-between; }
+
+.ph-quiz-stage { display: flex; flex-direction: column; justify-content: flex-start; gap: 1rem; padding-top: .35rem; }
+.ph-quiz-prompt { font-size: 1.35rem; line-height: 1.3; font-weight: 800; text-align: center; text-wrap: balance;
+  overflow-wrap: anywhere; padding-inline: .25rem; }
 html[data-text-size="large"] .ph-quiz-prompt, html[data-text-size="larger"] .ph-quiz-prompt { font-size: 1.2rem; }
 
 .ph-quiz-feedback { display: grid; gap: .55rem; border-width: 2px; }
@@ -74,7 +81,7 @@ html[data-text-size="large"] .ph-quiz-prompt, html[data-text-size="larger"] .ph-
 /* Phone held sideways: question on the left, answers on the right, both visible without scrolling. */
 @media (orientation: landscape) and (max-height: 540px) {
   .ph-quiz-play { min-height: 0; }
-  .ph-quiz-stage { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: end; gap: 1rem; }
+  .ph-quiz-stage { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; gap: 1rem; }
   .ph-quiz-prompt { font-size: 1.1rem; align-self: center; }
 }
 

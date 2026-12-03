@@ -280,6 +280,7 @@ export function QuizPlay() {
         )}
       </TopBarActions>
 
+      <div className="ph-quiz-status">
       <div className="ph-quiz-hud" aria-label="Round status" role="group">
         <span className="ph-quiz-tag" data-level={question?.difficulty ?? shown.difficulty}>
           {capitalize(question?.difficulty ?? shown.difficulty)}
@@ -317,6 +318,7 @@ export function QuizPlay() {
         ) : (
           <TimerBar msLeft={remaining} totalMs={TIMED_ROUND_MS} />
         ))}
+      </div>
 
       <ComboToast streak={shown.stats.streak} />
 
