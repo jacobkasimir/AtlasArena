@@ -36,6 +36,7 @@ import {
   modeNames,
 } from "./quiz-meta";
 import { AutoContinueBar, Chips, ModePage, ResumeList, SetupForm, SideCard, StartBar, Step } from "./setup-ui";
+import { answerLinks } from "./answer-links";
 import { AnswerCard, FeedbackBanner, GameShell, ResultsScreen, ReviewList, type AnswerState, type ReviewItem } from "./ui";
 import "./styles/quiz.css";
 
@@ -703,21 +704,16 @@ export function quizReviewItems(reviews: Review[], isAdmin: boolean): ReviewItem
     outcome: review.correct ? "correct" : "incorrect",
     yourAnswer: review.chosen,
     correctAnswer: review.correctAnswer,
-    detail: (
+    explanation: review.explanation ? <p>{review.explanation}</p> : undefined,
+    links: answerLinks(review.correctAnswer, review.source),
+    meta: (
       <>
-        <p>{review.explanation}</p>
-        <p className="quiz-review-meta">
-          <span className="num">+{review.points} points</span>
-          <span aria-hidden="true"> · </span>
-          <span className="num">{(review.responseMs / 1000).toFixed(1)}s</span>
-          <span aria-hidden="true"> · </span>
-          <a className="quiz-source" href={review.source} target="_blank" rel="noopener noreferrer">
-            Source reference<span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        </p>
-        {isAdmin && <EditQuestionButton questionId={review.questionId} className="mt-3" />}
+        <span className="num">+{review.points} pts</span>
+        <span aria-hidden="true"> · </span>
+        <span className="num">{(review.responseMs / 1000).toFixed(1)} s</span>
       </>
     ),
+    detail: isAdmin ? <EditQuestionButton questionId={review.questionId} /> : undefined,
   }));
 }
 
@@ -820,14 +816,11 @@ export function Results() {
         }
       >
         <p className="quiz-selection">
-          <span className="quiz-selection-label">Your selection</span>
-          <strong>
-            {modeNames[result.mode]} · {difficultyLabel(result.difficulty)}
-          </strong>
-          <span>
-            {topics}
-            {result.country ? ` · ${result.country}` : ""}
-          </span>
+          <span className="sr-only">Your selection: </span>
+          <span className="quiz-chip">{modeNames[result.mode]}</span>
+          <span className="quiz-chip">{difficultyLabel(result.difficulty)}</span>
+          <span className="quiz-chip">{topics}</span>
+          {result.country && <span className="quiz-chip">{result.country}</span>}
         </p>
         {result.stats.xp === 0 && result.mode === "practice" && (
           <p className="muted text-sm">Practice games don't earn XP.</p>

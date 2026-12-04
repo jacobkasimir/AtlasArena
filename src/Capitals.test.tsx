@@ -196,7 +196,7 @@ it("shows the results: score, counts, time, XP, mistakes first, Play again with 
   expect(screen.getByText(/First run for this setup/)).toBeTruthy();
   const review = screen.getByRole("region", { name: "Your answer review" });
   expect(within(review).getAllByRole("listitem")).toHaveLength(1);
-  expect(within(review).getByText("Your answer: Split")).toBeTruthy();
+  expect(within(review).getByText("Split").closest("p")).toHaveTextContent("Your answer");
   fireEvent.click(within(review).getByRole("button", { name: /All/ }));
   const rows = within(review).getAllByRole("listitem");
   expect(rows).toHaveLength(3);

@@ -113,7 +113,6 @@ export function ResultsScreen({
     { label: "Correct", value: correct, icon: "checkCircle", tone: "review" },
     ...(incorrectLabel === null ? [] : [{ label: incorrectLabel, value: wrong, icon: "xCircle" as const, tone: "flags" as const }]),
     ...(skipped > 0 || skippedLabel ? [{ label: skippedLabel ?? "Skipped", value: skipped, icon: "skip" as const }] : []),
-    { label: "Accuracy", value: `${percentOf(correct, total)}%`, icon: "target", tone: "explorer" },
     ...(typeof timeMs === "number" ? [{ label: "Time", value: formatDuration(timeMs), icon: "timer" as const }] : []),
     ...extra,
   ];
@@ -122,45 +121,57 @@ export function ResultsScreen({
   return (
     <div className={`ui-results tone-${meta.tone}`} data-tier={tier}>
       <section className="ui-results-hero" aria-labelledby="ui-results-title">
-        <div className="ui-results-top">
-          <IconTile name={meta.icon} tone={meta.tone} size="lg" />
-          <span className="ui-medal" data-tier={tier}>
-            <Icon name={tier === "gold" ? "trophy" : tier === "none" ? "target" : "medal"} size={20} />
-            {tierNames[tier]}
-          </span>
+        <div className="ui-results-grid">
+          <div className="ui-results-intro">
+            <div className="ui-results-top">
+              <IconTile name={meta.icon} tone={meta.tone} size="lg" />
+            </div>
+            <h1 id="ui-results-title" className="ui-results-title" tabIndex={-1}>
+              {title ?? `${gameLabels[game]} results`}
+            </h1>
+            {headline && <p className="ui-results-headline">{headline}</p>}
+            <p className="ui-results-score">
+              <span className="ui-results-score-value num" aria-hidden="true">
+                {Math.round(shown).toLocaleString("en-US")}
+              </span>
+              <span className="sr-only">
+                {scoreLabel}: {score.toLocaleString("en-US")}
+              </span>
+              <span className="ui-results-score-label" aria-hidden="true">
+                {scoreLabel}
+              </span>
+            </p>
+            {best && (
+              <p className="ui-ribbon">
+                <Icon name="crown" size={18} /> New personal best
+                {typeof previousBest === "number" && (
+                  <span className="ui-ribbon-sub"> (was {previousBest.toLocaleString("en-US")})</span>
+                )}
+              </p>
+            )}
+            {ranked && !best && typeof previousBest === "number" && (
+              <p className="ui-pb-line">
+                <Icon name="medal" size={16} /> Personal best:{" "}
+                <strong className="num">{previousBest.toLocaleString("en-US")}</strong>
+                {score < previousBest && (
+                  <span className="muted"> · {(previousBest - score).toLocaleString("en-US")} to beat it</span>
+                )}
+              </p>
+            )}
+            {!ranked && (
+              <p className="ui-practice-badge">
+                <Icon name="practice" size={16} /> {unrankedLabel}
+              </p>
+            )}
+          </div>
+          <div className="ui-results-side">
+            <AccuracyRing correct={correct} total={total} tier={tier} />
+            <span className="ui-medal" data-tier={tier}>
+              <Icon name={tier === "gold" ? "trophy" : tier === "none" ? "target" : "medal"} size={20} />
+              {tierNames[tier]}
+            </span>
+          </div>
         </div>
-        <h1 id="ui-results-title" className="ui-results-title" tabIndex={-1}>
-          {title ?? `${gameLabels[game]} results`}
-        </h1>
-        {headline && <p className="ui-results-headline">{headline}</p>}
-        <p className="ui-results-score">
-          <span className="ui-results-score-value num" aria-hidden="true">
-            {Math.round(shown).toLocaleString("en-US")}
-          </span>
-          <span className="sr-only">
-            {scoreLabel}: {score.toLocaleString("en-US")}
-          </span>
-          <span className="ui-results-score-label" aria-hidden="true">
-            {scoreLabel}
-          </span>
-        </p>
-        {best && (
-          <p className="ui-ribbon">
-            <Icon name="crown" size={18} /> New personal best
-            {typeof previousBest === "number" && <span className="ui-ribbon-sub"> (was {previousBest.toLocaleString("en-US")})</span>}
-          </p>
-        )}
-        {ranked && !best && typeof previousBest === "number" && (
-          <p className="ui-pb-line">
-            <Icon name="medal" size={16} /> Personal best: <strong className="num">{previousBest.toLocaleString("en-US")}</strong>
-            {score < previousBest && <span className="muted"> · {(previousBest - score).toLocaleString("en-US")} to beat it</span>}
-          </p>
-        )}
-        {!ranked && (
-          <p className="ui-practice-badge">
-            <Icon name="practice" size={16} /> {unrankedLabel}
-          </p>
-        )}
         <StatGrid tiles={tiles} label="Round statistics" className="ui-results-stats" />
         {typeof xpGained === "number" &&
           (typeof xpTotal === "number" ? (
@@ -194,5 +205,34 @@ export function ResultsScreen({
       </section>
       {review}
     </div>
+  );
+}
+
+/** Accuracy as a ring: share of correct answers, coloured by medal tier, with the count underneath. */
+export function AccuracyRing({ correct, total, tier }: { correct: number; total: number; tier: MedalTier }) {
+  const percent = percentOf(correct, total);
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <figure className="ui-ring" data-tier={tier}>
+      <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+        <circle className="ui-ring-track" cx="60" cy="60" r={radius} />
+        <circle
+          className="ui-ring-fill"
+          cx="60"
+          cy="60"
+          r={radius}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - percent / 100)}
+        />
+      </svg>
+      <figcaption className="ui-ring-label">
+        <span className="ui-ring-value num">{percent}%</span>
+        <span className="ui-ring-sub">
+          <span className="num">{correct}</span> of <span className="num">{total}</span> right
+        </span>
+        <span className="sr-only"> accuracy</span>
+      </figcaption>
+    </figure>
   );
 }

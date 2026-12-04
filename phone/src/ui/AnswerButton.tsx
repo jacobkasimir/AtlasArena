@@ -1,5 +1,4 @@
 import { ReactNode } from "react";
-import { Icon } from "@shared/icons";
 import { feel } from "./feel";
 
 /**
@@ -17,18 +16,10 @@ const stateText: Record<AnswerState, string> = {
   missed: "Correct answer",
 };
 
-/** Short visible tag next to the icon, so the state never depends on colour alone. */
-const stateTag: Record<AnswerState, string> = {
-  idle: "",
-  selected: "",
-  correct: "Correct",
-  wrong: "Wrong",
-  missed: "Answer",
-};
-
 /**
  * Big tap target for a multiple-choice answer (≥ 64 px, no swipe), with a chunky pressed state.
- * State is shown by colour, icon and a visible word; correct pops, wrong shakes (not under reduced motion).
+ * State is shown by colour and border (missed: dashed), without a tick or label inside the box: the feedback panel
+ * below the answers says what happened in words. Correct pops, wrong shakes (not under reduced motion).
  * Pressing gives a light "select" haptic; the screen fires correct/wrong once the server answered.
  */
 export function AnswerButton({
@@ -47,8 +38,6 @@ export function AnswerButton({
   detail?: ReactNode;
   children: ReactNode;
 }) {
-  const mark =
-    state === "correct" || state === "missed" ? "checkCircle" : state === "wrong" ? "warning" : null;
   return (
     <button
       type="button"
@@ -64,12 +53,6 @@ export function AnswerButton({
         {children}
         {detail && <small className="ph-answer-detail">{detail}</small>}
       </span>
-      {mark && (
-        <span className="ph-answer-mark" aria-hidden="true">
-          <Icon name={mark} size={22} />
-          <span className="ph-answer-tag">{stateTag[state]}</span>
-        </span>
-      )}
       {state === "selected" && <span className="ph-spinner ph-answer-spinner" aria-hidden="true" />}
       {state !== "idle" && <span className="sr-only">, {stateText[state]}</span>}
     </button>

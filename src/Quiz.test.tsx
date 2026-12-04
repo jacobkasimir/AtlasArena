@@ -230,7 +230,7 @@ describe("Game and results", () => {
     expect(screen.getByText(/New personal best/)).toBeInTheDocument();
     expect(screen.getByText("(was 80)")).toBeInTheDocument();
     const roundStats = screen.getByLabelText("Round statistics");
-    expect(within(roundStats).getByText("50%")).toBeInTheDocument();
+    expect(screen.getByText("50%").closest("figure")).toHaveTextContent("1 of 2 right");
     expect(within(roundStats).getByText("2.0s")).toBeInTheDocument();
     expect(within(roundStats).getByText("Average response")).toBeInTheDocument();
     expect(await screen.findByText(/\+40 XP/)).toBeInTheDocument();

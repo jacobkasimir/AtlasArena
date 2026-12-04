@@ -104,7 +104,8 @@ export type ResultView = View & {
 };
 
 export function setsNewPersonalBest(mode: Mode, scoreValue: number, previousBest: number | null) {
-  return mode !== "practice" && (previousBest === null || scoreValue > previousBest);
+  // A first run with 0 points is no "best" worth celebrating.
+  return mode !== "practice" && scoreValue > 0 && (previousBest === null || scoreValue > previousBest);
 }
 
 export function challengeSetupUrl(selection: Pick<ResultView, "mode" | "difficulty" | "categories" | "country" | "questionCount">) {

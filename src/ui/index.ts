@@ -5,7 +5,7 @@ export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { AnswerCard, type AnswerCardProps, type AnswerState } from "./AnswerCard";
 export { FeedbackBanner, type FeedbackBannerProps, type FeedbackOutcome } from "./FeedbackBanner";
 export { ResultsScreen, medalTier, type MedalTier, type ResultsScreenProps } from "./ResultsScreen";
-export { ReviewList, sortMistakesFirst, type ReviewItem, type ReviewListProps } from "./ReviewList";
+export { AnswerLinkChip, ReviewList, sortMistakesFirst, type ReviewItem, type ReviewListProps } from "./ReviewList";
 export { ModeCard, type ModeCardProps } from "./ModeCard";
 export { StatGrid, StatTile, type StatTileProps } from "./Stat";
 export { StreakBadge, type StreakBadgeProps } from "./StreakBadge";

@@ -36,12 +36,42 @@ it("ReviewList starts on mistakes and can show all answers", () => {
   render(<ReviewList items={items} />);
   expect(screen.getByRole("heading", { name: "Your answer review" })).toBeInTheDocument();
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  expect(screen.getByText("Your answer: Bergen")).toBeInTheDocument();
+  expect(screen.getByText("Bergen").closest("p")).toHaveTextContent("Your answer");
+  expect(screen.getByText("Oslo").closest("p")).toHaveTextContent("Correct answer");
   fireEvent.click(screen.getByRole("button", { name: /All/ }));
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(3);
   expect(rows[0]).toHaveTextContent("Missed");
   expect(rows[2]).toHaveTextContent("Correct");
+  expect(screen.getByRole("button", { name: /All/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("ReviewList shows why and link chips for a mistake, and the round strip jumps to correct answers", () => {
+  render(
+    <MemoryRouter>
+      <ReviewList
+        items={[
+          items[0],
+          {
+            ...items[1],
+            explanation: "Oslo has been the capital since 1814.",
+            links: [
+              { kind: "atlas", label: "Open in atlas", href: "/explorer?q=Norway", external: false },
+              { kind: "source", label: "Source", href: "https://example.org/", external: true },
+            ],
+          },
+        ]}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("Why")).toBeInTheDocument();
+  expect(screen.getByText("Oslo has been the capital since 1814.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open in atlas" })).toHaveAttribute("href", "/explorer?q=Norway");
+  expect(screen.getByRole("link", { name: /Source.*new tab/ })).toHaveAttribute("target", "_blank");
+  // Only the mistake is listed; the strip's correct dot switches to "All".
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Question 1: Correct" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
   expect(screen.getByRole("button", { name: /All/ })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -75,7 +105,8 @@ it("ResultsScreen shows score, stats, best, XP and actions", () => {
   expect(screen.getByRole("heading", { level: 1, name: "Quiz results" })).toBeInTheDocument();
   expect(screen.getByText("Points: 820")).toBeInTheDocument();
   const grid = screen.getByLabelText("Round statistics");
-  expect(within(grid).getByText("80%")).toBeInTheDocument();
+  // Accuracy is the ring next to the score, not a tile.
+  expect(screen.getByText("80%").closest("figure")).toHaveTextContent("8 of 10 right");
   expect(within(grid).getByText("1:05")).toBeInTheDocument();
   expect(within(grid).getByText("2")).toBeInTheDocument(); // incorrect = 10 - 8
   expect(screen.getByText(/New personal best/)).toHaveTextContent("(was 700)");

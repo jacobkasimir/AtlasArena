@@ -289,6 +289,13 @@ describe("phone quiz round", () => {
     const answers = screen.getAllByRole("listitem");
     expect(within(answers[0]).getByText("Incorrect")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: /Missed/ })).toBeInTheDocument();
+    // The mistake card puts the player's answer next to the right one, then why and where to learn more.
+    expect(within(answers[0]).getByText("You said").parentElement).toHaveTextContent("You said");
+    expect(within(answers[0]).getByText("Correct answer").parentElement).toHaveTextContent(/Correct answer.+/);
+    expect(within(answers[0]).getByText("Why")).toBeInTheDocument();
+    // Correct answers are folded away; the round strip has one dot per question.
+    expect(screen.getByText("Correct", { selector: ".ph-correct-title" }).closest("details")).not.toHaveAttribute("open");
+    expect(screen.getAllByRole("button", { name: /^Question \d+: (correct|missed)$/ })).toHaveLength(2);
     expect(screen.getByRole("link", { name: "Retry missed" })).toHaveAttribute("href", "/quiz/review");
 
     api.play.mockResolvedValue(view({ id: "r2" }));

@@ -38,6 +38,7 @@ describe("results and replay selection",()=>{
     expect(setsNewPersonalBest("classic",501,500)).toBe(true);
     expect(setsNewPersonalBest("classic",500,500)).toBe(false);
     expect(setsNewPersonalBest("classic",100,null)).toBe(true);
+    expect(setsNewPersonalBest("classic",0,null)).toBe(false);
   });
   it("never gives Practice a competitive personal-best badge",()=>{
     expect(setsNewPersonalBest("practice",900,null)).toBe(false);

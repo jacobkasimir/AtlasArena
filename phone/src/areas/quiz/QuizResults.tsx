@@ -1,12 +1,14 @@
 // Phone quiz results at /quiz/results/:id. Everything shown comes from the server (or the demo engine):
-// ResultHero (medal, count-up score, accuracy, new best, XP bar), then the learning loop (Retry missed →
-// Review my mistakes, online only), then the answers with mistakes first, then "Play again".
+// ResultHero (medal, count-up score, accuracy, new best, XP bar), a round strip (one dot per question, tap to jump),
+// the learning loop (Retry missed → Review my mistakes, online only), then mistake cards (your answer vs. the right
+// one, why, links to the atlas / learn more / source), the correct answers folded away, then "Play again".
 import { useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { answerLinks, type AnswerLink } from "@shared/answer-links";
 import { api, isDemo } from "@shared/api";
 import { useLoad } from "@shared/components";
 import { Dashboard, ResultView, challengeSetupUrl, setsNewPersonalBest } from "@shared/domain";
-import { Icon } from "@shared/icons";
+import { Icon, type IconName } from "@shared/icons";
 import { modeIcons, modeNames } from "@shared/quiz-meta";
 import { usePhoneChrome } from "@phone/shell/chrome";
 import { paths } from "@phone/shell/paths";
@@ -135,6 +137,8 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
         </p>
       </ResultHero>
 
+      {result.reviews.length > 1 && <RoundStrip reviews={result.reviews} />}
+
       {/* Learning loop: wrong answers land in Review my mistakes (online only; the demo has no review). */}
       {!isDemo && (
         <RetryMissedCard
@@ -168,21 +172,38 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
         <p className="ph-muted">No answers were accepted in this run.</p>
       ) : (
         <>
-          {missed.length > 0 && (
+          {missed.length > 0 ? (
             <section className="ph-section" aria-labelledby="ph-quiz-missed">
               <h2 id="ph-quiz-missed" ref={missedRef} tabIndex={-1} className="ph-section-title">
-                Missed <span className="ph-muted">· {missed.length}</span>
+                Missed <span className="ph-muted">· {missed.length} to learn from</span>
               </h2>
-              <ReviewList items={missed} />
+              <ol className="ph-mistakes">
+                {missed.map(({ review, index }) => (
+                  <MistakeCard key={review.questionId} review={review} index={index} />
+                ))}
+              </ol>
             </section>
+          ) : (
+            <p className="ph-perfect">
+              <Icon name="sparkles" size={18} /> No mistakes – every answer was right.
+            </p>
           )}
           {right.length > 0 && (
-            <section className="ph-section" aria-labelledby="ph-quiz-right">
-              <h2 id="ph-quiz-right" className="ph-section-title">
-                Correct <span className="ph-muted">· {right.length}</span>
-              </h2>
-              <ReviewList items={right} />
-            </section>
+            <details className="ph-correct" open={missed.length === 0}>
+              <summary>
+                <Icon name="checkCircle" size={18} />
+                <span className="ph-correct-title">Correct</span>
+                <span className="ph-muted">· {right.length}</span>
+                <span className="ph-correct-chevron" aria-hidden="true">
+                  <Icon name="chevronRight" size={18} />
+                </span>
+              </summary>
+              <ol className="ph-correct-list">
+                {right.map(({ review, index }) => (
+                  <CorrectRow key={review.questionId} review={review} index={index} />
+                ))}
+              </ol>
+            </details>
           )}
         </>
       )}
@@ -213,38 +234,119 @@ function ResultsBody({ result, xpTotal }: { result: ResultView; xpTotal: number 
   );
 }
 
-function ReviewList({ items }: { items: { review: ResultView["reviews"][number]; index: number }[] }) {
+type Reviewed = ResultView["reviews"][number];
+
+const rowId = (index: number) => `ph-q-${index + 1}`;
+const linkIcon: Record<AnswerLink["kind"], IconName> = { atlas: "map", learn: "book", source: "info" };
+
+/** One dot per question in play order; tapping one jumps to its card (correct ones open the folded list). */
+function RoundStrip({ reviews }: { reviews: Reviewed[] }) {
+  function jump(index: number) {
+    const row = document.getElementById(rowId(index));
+    const folded = row?.closest("details");
+    if (folded && !folded.open) folded.open = true;
+    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    row?.focus({ preventScroll: true });
+  }
   return (
-    <ol className="ph-quiz-review">
-      {items.map(({ review, index }) => (
-        <li key={review.questionId} className="ph-card ph-quiz-review-item" data-correct={review.correct}>
-          <p className="ph-quiz-review-head">
-            <span className="ph-muted">#{index + 1}</span>
-            <strong className="ph-quiz-review-status">
-              <Icon name={review.correct ? "checkCircle" : "warning"} size={18} />
-              {review.correct ? "Correct" : "Incorrect"}
-            </strong>
-            <span className="ph-muted">+{review.points} pts</span>
-          </p>
-          <h3 className="ph-quiz-review-prompt">{review.prompt}</h3>
-          <p>
-            <span className="ph-muted">Correct answer: </span>
-            <strong>{review.correctAnswer}</strong>
-          </p>
-          {!review.correct && (
-            <p>
-              <span className="ph-muted">Your answer: </span>
-              {review.chosen}
-            </p>
-          )}
-          {review.explanation && <p className="ph-quiz-explanation">{review.explanation}</p>}
-          {review.source && (
-            <a className="ph-quiz-source" href={review.source} target="_blank" rel="noopener noreferrer">
-              Source reference<span className="sr-only"> (opens in a new tab)</span>
-            </a>
-          )}
-        </li>
+    <div className="ph-strip" role="group" aria-label="Jump to a question">
+      {reviews.map((review, index) => (
+        <button
+          key={review.questionId}
+          type="button"
+          className="ph-strip-dot"
+          data-correct={review.correct}
+          aria-label={`Question ${index + 1}: ${review.correct ? "correct" : "missed"}`}
+          onClick={() => jump(index)}
+        >
+          <span aria-hidden="true">{index + 1}</span>
+        </button>
       ))}
-    </ol>
+    </div>
+  );
+}
+
+function LinkChips({ links }: { links: AnswerLink[] }) {
+  if (!links.length) return null;
+  return (
+    <p className="ph-chips-row">
+      {links.map((link) => {
+        const content = (
+          <>
+            <Icon name={linkIcon[link.kind]} size={16} />
+            <span>{link.kind === "atlas" ? "Atlas" : link.kind === "learn" ? "Learn more" : "Source"}</span>
+            {link.external && <span className="sr-only"> (opens in a new tab)</span>}
+          </>
+        );
+        return link.external ? (
+          <a key={link.kind} className="ph-link-chip" href={link.href} target="_blank" rel="noopener noreferrer"
+            aria-label={`${link.label} (opens in a new tab)`}>
+            {content}
+          </a>
+        ) : (
+          <Link key={link.kind} className="ph-link-chip" to={link.href} aria-label={link.label}>
+            {content}
+          </Link>
+        );
+      })}
+    </p>
+  );
+}
+
+/** A missed question: the prompt, your answer against the right one, why, and where to learn more. */
+function MistakeCard({ review, index }: { review: Reviewed; index: number }) {
+  return (
+    <li id={rowId(index)} tabIndex={-1} className="ph-mistake">
+      <p className="ph-mistake-head">
+        <span className="ph-mistake-num">Q{index + 1}</span>
+        <span className="ph-mistake-tag">
+          <Icon name="warning" size={14} /> Incorrect
+        </span>
+        <span className="ph-muted">{(review.responseMs / 1000).toFixed(1)}s</span>
+      </p>
+      <h3 className="ph-mistake-prompt">{review.prompt}</h3>
+      <div className="ph-mistake-answers">
+        <p className="ph-mistake-answer is-yours">
+          <span className="ph-mistake-label">You said</span>
+          <span className="ph-mistake-value">{review.chosen}</span>
+        </p>
+        <p className="ph-mistake-answer is-right">
+          <span className="ph-mistake-label">Correct answer</span>
+          <strong className="ph-mistake-value">{review.correctAnswer}</strong>
+        </p>
+      </div>
+      {review.explanation && (
+        <p className="ph-mistake-why">
+          <span className="ph-mistake-why-label">Why</span>
+          {review.explanation}
+        </p>
+      )}
+      <LinkChips links={answerLinks(review.correctAnswer, review.source)} />
+    </li>
+  );
+}
+
+/** A correct answer, compact: number, prompt and answer; the explanation and links fold out. */
+function CorrectRow({ review, index }: { review: Reviewed; index: number }) {
+  const links = answerLinks(review.correctAnswer, review.source);
+  return (
+    <li id={rowId(index)} tabIndex={-1} className="ph-correct-row">
+      <span className="ph-mistake-num">Q{index + 1}</span>
+      <div className="ph-correct-body">
+        <p className="ph-correct-prompt">{review.prompt}</p>
+        <p className="ph-correct-answer">
+          <span className="sr-only">Correct answer: </span>
+          <strong>{review.correctAnswer}</strong>
+          <span className="ph-muted"> · +{review.points} pts</span>
+        </p>
+        {(review.explanation || links.length > 0) && (
+          <details className="ph-correct-more">
+            <summary>Why?</summary>
+            {review.explanation && <p className="ph-quiz-explanation">{review.explanation}</p>}
+            <LinkChips links={links} />
+          </details>
+        )}
+      </div>
+    </li>
   );
 }
